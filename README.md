@@ -116,3 +116,11 @@ npm run build
 ```
 
 `scripts/capture-test.ps1` saves a screen capture to `capture.png`; with Wingman running, the overlay must be missing from it. `npm start -- --debug-audio` also writes the captured audio to `debug-*.wav` files. Delete them afterwards.
+
+## Package as a Windows app
+
+```
+npm run package
+```
+
+This writes a portable `release/Wingman-<version>.exe` — a single file, no installer; double-click to run. The packaged app keeps its settings in `%APPDATA%\Wingman\config.json` and writes meeting notes to `Documents\Wingman\meetings\` (a checkout uses the project folder for both). The exe is unsigned, so the first launch may show a SmartScreen prompt — choose "More info → Run anyway".
