@@ -1,5 +1,5 @@
 // The meeting lifecycle: the single owner of the recording state, kept free of Electron.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Emit } from '../preload';
 import type { Config } from './config';
@@ -93,6 +93,8 @@ export class Meeting {
     let dir: string;
     try {
       dir = this.createDir();
+      // There from the start, so a meeting without captions has an (empty) transcript too.
+      writeFileSync(path.join(dir, 'transcript.jsonl'), '');
     } catch (error) {
       console.error('could not create the meeting folder:', (error as Error).message);
       return this.banner('error', 'Meeting not started: its folder could not be created.');

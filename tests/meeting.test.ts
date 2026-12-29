@@ -129,6 +129,14 @@ describe('Meeting', () => {
     expect(t.sent).toContainEqual(['caption', { ch: 'them', text: 'hello there', id: 0, final: true }]);
   });
 
+  it('leaves an empty transcript.jsonl when nothing was transcribed', async () => {
+    const t = setup({ createStt: () => null });
+    t.meeting.start();
+    await t.meeting.end();
+    const file = path.join(root, 'meetings', '2026-12-29-0905', 'transcript.jsonl');
+    expect(readFileSync(file, 'utf8')).toBe('');
+  });
+
   it('end goes idle, stops capture and STT, and writes notes once', async () => {
     const t = setup();
     t.meeting.start();
