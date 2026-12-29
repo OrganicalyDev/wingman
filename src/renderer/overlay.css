@@ -1,0 +1,40 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font: 14px 'Segoe UI', system-ui, sans-serif;
+  color: #f2f4f8;
+  user-select: none;
+}
+
+.bar {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 22px;
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 20, 28, 0.82);
+}
+
+.status {
+  flex: 1;
+}
+
+button {
+  border: 0;
+  border-radius: 16px;
+  padding: 6px 14px;
+  font: inherit;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+}
+
+button:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
