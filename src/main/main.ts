@@ -1,7 +1,11 @@
+import { config as loadEnv } from 'dotenv';
 import { app, BrowserWindow, desktopCapturer, ipcMain, screen, session } from 'electron';
 import path from 'node:path';
 import type { AudioChannel } from '../preload';
+import { loadConfig } from './config';
 import { createWavDump } from './debug-wav';
+import { createStt, wireStt } from './stt/provider';
+import { TranscriptStore } from './transcript';
 
 const WIDTH = 720;
 const HEIGHT = 56;
@@ -50,7 +54,13 @@ export function onAudioChunk(listener: AudioChunkListener): () => void {
 }
 
 ipcMain.on('audio-chunk', (_event, { channel, pcm }: { channel: AudioChannel; pcm: ArrayBuffer }) => {
-  audioListeners.forEach((listener) => listener(channel, pcm));
+  audioListeners.forEach((listener) => {
+    try {
+      listener(channel, pcm);
+    } catch (error) {
+      console.error('audio chunk listener failed:', error);
+    }
+  });
 });
 
 /** Answers the renderer's getDisplayMedia with system audio (Windows loopback). */
@@ -67,9 +77,21 @@ function allowLoopbackCapture(): void {
   });
 }
 
+/**
+ * Routes captured audio into a transcript. No socket is opened here: starting and
+ * stopping the provider belongs to the meeting lifecycle.
+ */
+function setUpTranscription(): void {
+  loadEnv({ path: path.join(app.getAppPath(), '.env'), quiet: true });
+  const stt = createStt(loadConfig(), { openai: process.env.OPENAI_API_KEY });
+  if (!stt) return console.warn('captions off: no OpenAI key');
+  wireStt(stt, new TranscriptStore(), onAudioChunk);
+}
+
 void app.whenReady().then(() => {
   if (process.argv.includes('--debug-audio')) onAudioChunk(createWavDump(app.getAppPath()));
   allowLoopbackCapture();
+  setUpTranscription();
   createOverlay();
 });
 
