@@ -7,11 +7,74 @@
     <link rel="stylesheet" href="overlay.css" />
   </head>
   <body>
-    <div class="bar">
-      <span class="status" id="status">Wingman — idle</span>
-      <button type="button" id="start">Start</button>
-      <button type="button" id="ask">Ask</button>
-      <button type="button" id="close" aria-label="Quit">✕</button>
+    <!-- No title attributes, dialogs or <select>: Windows draws those outside the capture-protected window. -->
+    <div class="shell">
+      <header class="bar">
+        <span class="dot" id="dot"></span>
+        <span class="timer" id="timer">idle</span>
+        <span class="caption" id="caption">Wingman</span>
+        <button type="button" id="meeting">Start</button>
+        <button type="button" id="mute" hidden>Mute</button>
+        <button type="button" id="ask">✦ Ask</button>
+        <button type="button" data-tab="transcript">Transcript</button>
+        <button type="button" id="notes">Notes</button>
+        <button type="button" data-tab="settings">Settings</button>
+        <button type="button" id="hide">Hide</button>
+        <button type="button" id="quit" aria-label="Quit">✕</button>
+      </header>
+
+      <div id="banners"></div>
+
+      <main class="panel" id="panel" hidden>
+        <nav class="tabs">
+          <button type="button" data-tab="transcript">Transcript</button>
+          <button type="button" data-tab="answer">Answer</button>
+          <button type="button" data-tab="settings">Settings</button>
+          <button type="button" id="collapse" aria-label="Close panel">▲</button>
+        </nav>
+
+        <section class="page" id="page-transcript">
+          <div class="scroll" id="transcript"><p class="empty">Nothing transcribed yet.</p></div>
+        </section>
+
+        <section class="page" id="page-answer">
+          <div class="scroll" id="answer-scroll">
+            <p class="question" id="question"></p>
+            <div id="answer"><p class="empty">Type a question and press Enter.</p></div>
+          </div>
+          <form class="ask-row" id="ask-form">
+            <input id="ask-input" type="text" placeholder="Ask anything… (Enter)" autocomplete="off" spellcheck="false" />
+            <button type="submit" id="help-now">Help now</button>
+          </form>
+        </section>
+
+        <section class="page" id="page-settings">
+          <form class="scroll" id="settings-form" autocomplete="off">
+            <label for="key-anthropic">Anthropic API key</label>
+            <div class="key-row">
+              <input id="key-anthropic" type="password" autocomplete="off" spellcheck="false" />
+              <button type="button" data-remove="anthropic">Remove</button>
+            </div>
+            <p class="note" id="note-anthropic"></p>
+            <label for="key-openai">OpenAI API key</label>
+            <div class="key-row">
+              <input id="key-openai" type="password" autocomplete="off" spellcheck="false" />
+              <button type="button" data-remove="openai">Remove</button>
+            </div>
+            <p class="note" id="note-openai"></p>
+            <div class="key-row">
+              <button type="submit">Save keys</button>
+              <label class="check"><input type="checkbox" id="web-search" /> Web search</label>
+            </div>
+            <p class="note">
+              Live captions need an OpenAI key; asking works without one. A blank field keeps the saved key.
+              Hide: starting Wingman again brings it back (Ctrl+Alt+H arrives with hotkeys).
+            </p>
+          </form>
+        </section>
+
+        <footer id="cost">$0.000 this run</footer>
+      </main>
     </div>
     <script src="overlay.js"></script>
   </body>

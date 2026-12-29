@@ -4,7 +4,7 @@
  * encrypted with Electron's safeStorage. Importing this needs no Electron app.
  */
 import { config as loadEnv } from 'dotenv';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export interface Keys {
@@ -53,6 +53,18 @@ function readStored(store: KeyStore | undefined): Keys {
   }
 }
 
+/** True when keys were saved but cannot be read back. */
+export function storedKeysUnreadable(deps: KeyDeps = {}): boolean {
+  const store = deps.store ?? electronStore();
+  if (!store || !existsSync(store.file)) return false;
+  try {
+    JSON.parse(store.decryptString(readFileSync(store.file)));
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /** Without the empty entries. */
 const present = (keys: Keys): Keys =>
   Object.fromEntries(Object.entries(keys).filter(([, value]) => typeof value === 'string' && value !== ''));
@@ -70,5 +82,7 @@ export function getKeys(deps: KeyDeps = {}): Keys {
 export function setKeys(keys: Keys, deps: KeyDeps = {}): void {
   const store = deps.store ?? electronStore();
   if (!store) throw new Error('Secure storage is unavailable, so keys were not saved');
+  // Overwriting would destroy any key not named here, so keep a copy of what we cannot read.
+  if (storedKeysUnreadable({ store })) copyFileSync(store.file, `${store.file}.bak`);
   writeFileSync(store.file, store.encryptString(JSON.stringify(present({ ...readStored(store), ...keys }))));
 }

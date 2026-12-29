@@ -1,7 +1,245 @@
-// Static bar for now: the buttons are wired up by later tasks.
+// The overlay: a bar, banners and a panel with Transcript, Answer and Settings tabs.
+import type { BannerEvent, KeysUpdate, MainEvents } from '../preload';
 import { startCapture, stopCapture } from './audio';
+import { renderMarkdown } from './markdown';
 
-window.wingman.on('capture-start', () => {
-  startCapture().catch((error: unknown) => console.error('audio capture failed:', error));
+const BAR_HEIGHT = 56;
+const PANEL_HEIGHT = 420;
+const BANNER_HEIGHT = 36;
+const MAX_BANNERS = 2;
+const INFO_MS = 6000;
+const HIDE_CONFIRM_MS = 3000;
+
+type Tab = 'transcript' | 'answer' | 'settings';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const { wingman } = window;
+
+const on = <K extends keyof MainEvents>(channel: K, listener: (payload: MainEvents[K]) => void) =>
+  wingman.on(channel, (payload) => listener(payload as MainEvents[K]));
+
+const click = (id: string, handler: () => void) => $(id).addEventListener('click', handler);
+
+/** Runs `change`, then keeps the view at the bottom if it was there before. */
+function keepBottom(element: HTMLElement, change: () => void): void {
+  const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+  change();
+  if (atBottom) element.scrollTop = element.scrollHeight;
+}
+
+// --- panel and window height ---
+
+let openTab: Tab | null = null;
+
+function fitWindow(): void {
+  const banners = $('banners').childElementCount;
+  wingman.send('set-height', openTab ? PANEL_HEIGHT : BAR_HEIGHT + banners * BANNER_HEIGHT);
+}
+
+function show(tab: Tab | null): void {
+  openTab = tab;
+  $('panel').hidden = !tab;
+  for (const name of ['transcript', 'answer', 'settings']) $(`page-${name}`).hidden = name !== tab;
+  document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  if (tab === 'transcript') $('transcript').scrollTop = $('transcript').scrollHeight;
+  fitWindow();
+}
+
+document.querySelectorAll<HTMLElement>('[data-tab]').forEach((button) =>
+  button.addEventListener('click', () => {
+    const tab = button.dataset.tab as Tab;
+    // A second click on the bar button closes the panel.
+    show(openTab === tab && button.closest('.bar') ? null : tab);
+  }),
+);
+click('collapse', () => show(null));
+
+// --- banners ---
+
+function banner({ text, kind }: BannerEvent): void {
+  const list = $('banners');
+  [...list.children].find((c) => c.querySelector('span')?.textContent === text)?.remove();
+  const item = document.createElement('div');
+  item.className = `banner ${kind}`;
+  const message = document.createElement('span');
+  message.textContent = text;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '✕';
+  const dismiss = () => {
+    item.remove();
+    fitWindow();
+  };
+  close.addEventListener('click', dismiss);
+  item.append(message, close);
+  list.append(item);
+  while (list.childElementCount > MAX_BANNERS) list.firstElementChild!.remove();
+  if (kind === 'info') setTimeout(dismiss, INFO_MS);
+  fitWindow();
+}
+on('banner', banner);
+
+// --- meeting state ---
+
+let clock: ReturnType<typeof setInterval> | undefined;
+
+on('state', ({ recording, muted, elapsedSec }) => {
+  clearInterval(clock);
+  $('dot').className = `dot ${muted ? 'muted' : recording ? 'recording' : ''}`;
+  $('meeting').textContent = recording ? 'End' : 'Start';
+  $('mute').hidden = !recording;
+  $('mute').textContent = muted ? 'Unmute' : 'Mute';
+  const since = Date.now() - elapsedSec * 1000;
+  const tick = () => {
+    const seconds = Math.floor((Date.now() - since) / 1000);
+    $('timer').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  };
+  if (!recording) return void ($('timer').textContent = 'idle');
+  tick();
+  clock = setInterval(tick, 1000);
 });
-window.wingman.on('capture-stop', () => stopCapture());
+
+click('meeting', () => wingman.send('meeting-toggle'));
+click('mute', () => wingman.send('mute-toggle'));
+click('notes', () => wingman.send('open-notes'));
+click('quit', () => wingman.send('quit'));
+
+// Hiding asks for a second click: there is no hotkey to bring the overlay back yet.
+let hideArmed: ReturnType<typeof setTimeout> | undefined;
+const disarmHide = () => {
+  clearTimeout(hideArmed);
+  hideArmed = undefined;
+  $('hide').textContent = 'Hide';
+  $('hide').classList.remove('armed');
+};
+click('hide', () => {
+  if (hideArmed) {
+    disarmHide();
+    return wingman.send('hide');
+  }
+  $('hide').textContent = 'Sure?';
+  $('hide').classList.add('armed');
+  hideArmed = setTimeout(disarmHide, HIDE_CONFIRM_MS);
+});
+
+// --- transcript ---
+
+const lines = new Map<number, HTMLElement>();
+
+on('caption', ({ ch, text, id, final }) => {
+  const line = `${ch === 'you' ? 'You' : 'Them'}: ${text}`;
+  keepBottom($('transcript'), () => {
+    let element = lines.get(id);
+    if (!element) {
+      if (lines.size === 0) $('transcript').replaceChildren();
+      element = document.createElement('p');
+      lines.set(id, element);
+      $('transcript').append(element);
+    }
+    element.textContent = line;
+    element.className = final ? '' : 'interim';
+  });
+  // The bar follows the newest utterance, not a late correction of an older one.
+  if (text && id >= lines.size - 1) $('caption').textContent = line;
+});
+
+// --- answers ---
+
+const input = $<HTMLInputElement>('ask-input');
+let answer = '';
+let render: ReturnType<typeof setTimeout> | undefined;
+
+function renderAnswer(): void {
+  clearTimeout(render);
+  render = undefined;
+  keepBottom($('answer-scroll'), () => ($('answer').innerHTML = renderMarkdown(answer)));
+}
+
+on('answer-start', ({ mode, question }) => {
+  answer = '';
+  $('question').textContent = mode === 'typed' ? question : 'Help with the call';
+  $('answer').innerHTML = '<p class="empty">Thinking…</p>';
+  $<HTMLButtonElement>('help-now').disabled = true;
+  if (mode === 'typed' && input.value.trim() === question) input.value = '';
+  show('answer');
+});
+on('answer-delta', ({ delta }) => {
+  answer += delta;
+  render ??= setTimeout(renderAnswer, 60);
+});
+on('answer-done', () => {
+  $<HTMLButtonElement>('help-now').disabled = false;
+  if (answer) renderAnswer();
+  else $('answer').innerHTML = '<p class="empty">No answer.</p>';
+});
+
+// Enter submits: a typed question, or with an empty box, help with the call.
+$('ask-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const question = input.value.trim();
+  wingman.send('ask', question ? { mode: 'typed', question } : { mode: 'transcript' });
+});
+click('ask', () => {
+  show('answer');
+  input.focus();
+});
+
+// --- settings and cost ---
+
+const keyInputs = { anthropic: $<HTMLInputElement>('key-anthropic'), openai: $<HTMLInputElement>('key-openai') };
+const webSearch = $<HTMLInputElement>('web-search');
+
+on('settings', (settings) => {
+  for (const name of ['anthropic', 'openai'] as const) {
+    const saved = settings[name];
+    keyInputs[name].placeholder = saved || 'not set';
+    $(`note-${name}`).textContent = settings.fromEnv[name]
+      ? 'Set by the environment or .env, which wins over a key saved here.'
+      : saved
+        ? `Current key: ${saved}`
+        : name === 'anthropic'
+          ? 'Not set: an `ant auth login` sign-in is used if there is one.'
+          : 'Not set: captions are off.';
+  }
+  webSearch.checked = settings.webSearch;
+  if (settings.openai) {
+    for (const item of $('banners').children) {
+      if (item.textContent?.startsWith('captions off: no OpenAI key')) item.remove();
+    }
+    fitWindow();
+  }
+});
+
+function saveKeys(update: KeysUpdate): void {
+  wingman.send('save-keys', update);
+  keyInputs.anthropic.value = '';
+  keyInputs.openai.value = '';
+}
+$('settings-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  saveKeys({ anthropic: keyInputs.anthropic.value, openai: keyInputs.openai.value });
+});
+document.querySelectorAll<HTMLElement>('[data-remove]').forEach((button) =>
+  button.addEventListener('click', () => {
+    const update: KeysUpdate = { anthropic: '', openai: '' };
+    update[button.dataset.remove as keyof KeysUpdate] = null;
+    saveKeys(update);
+  }),
+);
+webSearch.addEventListener('change', () => wingman.send('set-web-search', webSearch.checked));
+
+on('cost', ({ usd }) => {
+  $('cost').textContent = `about $${usd.toFixed(3)} this run`;
+});
+
+// --- audio capture ---
+
+wingman.on('capture-start', () => {
+  startCapture().catch((error: unknown) => {
+    console.error('audio capture failed:', error);
+    wingman.send('capture-error', error instanceof Error ? error.message : String(error));
+  });
+});
+wingman.on('capture-stop', () => stopCapture());
+
+wingman.send('ui-ready');

@@ -1,0 +1,81 @@
+// What the overlay is told, kept free of Electron so it can be tested.
+import type { BannerEvent, Emit } from '../preload';
+import type { AskRequest, EngineEvent } from './claude/engine';
+import type { CostMeter } from './cost';
+import type { Utterance } from './transcript';
+
+export interface AskRunnerDeps {
+  /** Called on the first ask, and again on the first one after invalidate(). */
+  createEngine(): { ask(req: AskRequest): AsyncIterable<EngineEvent> };
+  emit: Emit;
+  onUsage(inputTokens: number, outputTokens: number): void;
+  /** Asks wait for this (the first session scan). */
+  ready?: Promise<unknown>;
+}
+
+/** Runs one ask at a time and turns engine events into overlay events. */
+export class AskRunner {
+  private engine?: ReturnType<AskRunnerDeps['createEngine']>;
+  private busy = false;
+
+  constructor(private readonly deps: AskRunnerDeps) {}
+
+  /** The engine reads keys when built, so call this after they change. */
+  invalidate(): void {
+    this.engine = undefined;
+  }
+
+  async ask(req: AskRequest): Promise<void> {
+    const { emit } = this.deps;
+    const banner = (text: string, kind: BannerEvent['kind']) => emit('banner', { text, kind });
+    if (this.busy) return banner('Already answering. Ask again when this one is done.', 'info');
+    this.busy = true;
+    emit('answer-start', { mode: req.mode, question: req.question ?? '' });
+    try {
+      await this.deps.ready;
+      const engine = (this.engine ??= this.deps.createEngine());
+      for await (const event of engine.ask(req)) {
+        if (event.type === 'text') emit('answer-delta', { delta: event.delta });
+        else if (event.type === 'usage') this.deps.onUsage(event.inputTokens, event.outputTokens);
+        else banner(event.message, 'error');
+      }
+    } catch (error) {
+      console.error('ask failed:', (error as Error).name);
+      banner('Could not ask Claude. See the terminal for details.', 'error');
+    } finally {
+      this.busy = false;
+      emit('answer-done');
+    }
+  }
+}
+
+/** Call after every change to the meter. Warns once, when this run's cost reaches the budget. */
+export function createCostReporter(meter: CostMeter, warnUsd: number, emit: Emit): () => void {
+  let warned = false;
+  return () => {
+    const usd = meter.totalUsd();
+    emit('cost', { usd });
+    if (warned || usd < warnUsd) return;
+    warned = true;
+    emit('banner', { kind: 'warn', text: `Budget warning: this run has cost about $${usd.toFixed(2)} (limit $${warnUsd}).` });
+  };
+}
+
+/** Sends the utterances that are new or changed since the previous call. */
+export function createCaptionFeed(emit: Emit): (utterances: Utterance[]) => void {
+  const sent: string[] = [];
+  return (utterances) => {
+    utterances.forEach(({ speaker, text, final }, id) => {
+      const signature = `${final}:${text}`;
+      if (sent[id] === signature) return;
+      sent[id] = signature;
+      emit('caption', { ch: speaker, text, id, final });
+    });
+  };
+}
+
+/** Enough of a key to recognise it, never enough to use it. */
+export function maskKey(key: string | undefined): string {
+  if (!key) return '';
+  return key.length < 12 ? '…' : `${key.slice(0, 3)}…${key.slice(-4)}`;
+}

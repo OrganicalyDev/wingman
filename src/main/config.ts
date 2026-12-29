@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export interface Config {
@@ -51,8 +51,15 @@ export function mergeConfig(partial: Partial<Config>): Config {
   };
 }
 
+// Windows editors may save a BOM, which JSON.parse rejects.
+const readPartial = (file: string): Partial<Config> =>
+  existsSync(file) ? JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : {};
+
 export function loadConfig(): Config {
-  if (!existsSync(CONFIG_PATH)) return mergeConfig({});
-  // Windows editors may save a BOM, which JSON.parse rejects.
-  return mergeConfig(JSON.parse(readFileSync(CONFIG_PATH, 'utf8').replace(/^\uFEFF/, '')));
+  return mergeConfig(readPartial(CONFIG_PATH));
+}
+
+/** Writes the settings-panel toggle back, leaving the other settings as they are. */
+export function saveWebSearch(webSearch: boolean, file: string = CONFIG_PATH): void {
+  writeFileSync(file, `${JSON.stringify({ ...readPartial(file), webSearch }, null, 2)}\n`);
 }

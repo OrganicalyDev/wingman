@@ -15,7 +15,12 @@ export async function startCapture(): Promise<void> {
   session = current;
 
   const open = async (channel: AudioChannel, getStream: () => Promise<MediaStream>) => {
-    const stop = await pipe(channel, await getStream());
+    const stop = await getStream()
+      .then((stream) => pipe(channel, stream))
+      .catch((error: unknown) => {
+        const source = channel === 'them' ? 'system audio' : 'microphone';
+        throw new Error(`${source}: ${error instanceof Error ? error.message : String(error)}`);
+      });
     // stopCapture() may have run while the stream was still opening.
     if (session === current) current.stops.push(stop);
     else stop();

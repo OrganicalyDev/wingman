@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import type { EngineEvent } from '../src/main/claude/engine';
+import { CostMeter } from '../src/main/cost';
+import { AskRunner, createCaptionFeed, createCostReporter, maskKey } from '../src/main/ui-bridge';
+import type { Emit } from '../src/preload';
+
+function recorder() {
+  const sent: Array<[string, unknown?]> = [];
+  const emit: Emit = (channel, ...payload) => void sent.push(payload.length ? [channel, payload[0]] : [channel]);
+  return { sent, emit };
+}
+
+function fakeEngine(events: EngineEvent[], gate: Promise<void> = Promise.resolve()) {
+  return {
+    async *ask() {
+      await gate;
+      yield* events;
+    },
+  };
+}
+
+describe('AskRunner', () => {
+  it('turns engine events into overlay events and reports usage', async () => {
+    const { sent, emit } = recorder();
+    const usage: number[][] = [];
+    const runner = new AskRunner({
+      emit,
+      onUsage: (i, o) => usage.push([i, o]),
+      createEngine: () =>
+        fakeEngine([
+          { type: 'text', delta: 'hi' },
+          { type: 'usage', inputTokens: 5, outputTokens: 2 },
+          { type: 'error', message: 'cut off' },
+        ]),
+    });
+    await runner.ask({ mode: 'typed', question: 'q' });
+    expect(sent).toEqual([
+      ['answer-start', { mode: 'typed', question: 'q' }],
+      ['answer-delta', { delta: 'hi' }],
+      ['banner', { text: 'cut off', kind: 'error' }],
+      ['answer-done'],
+    ]);
+    expect(usage).toEqual([[5, 2]]);
+  });
+
+  it('refuses a second ask while one streams, then accepts the next', async () => {
+    const { sent, emit } = recorder();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const runner = new AskRunner({ emit, onUsage: () => {}, createEngine: () => fakeEngine([], gate) });
+    const first = runner.ask({ mode: 'transcript' });
+    await runner.ask({ mode: 'transcript' });
+    expect(sent.at(-1)).toEqual(['banner', { text: expect.stringMatching(/already answering/i), kind: 'info' }]);
+    release();
+    await first;
+    await runner.ask({ mode: 'transcript' });
+    expect(sent.filter(([channel]) => channel === 'answer-start')).toHaveLength(2);
+  });
+
+  it('builds the engine once, and again after invalidate', async () => {
+    let built = 0;
+    const runner = new AskRunner({
+      emit: recorder().emit,
+      onUsage: () => {},
+      createEngine: () => (built++, fakeEngine([])),
+    });
+    expect(built).toBe(0);
+    await runner.ask({ mode: 'transcript' });
+    await runner.ask({ mode: 'transcript' });
+    expect(built).toBe(1);
+    runner.invalidate();
+    await runner.ask({ mode: 'transcript' });
+    expect(built).toBe(2);
+  });
+
+  it('survives an engine that cannot be built', async () => {
+    const { sent, emit } = recorder();
+    let fail = true;
+    const runner = new AskRunner({
+      emit,
+      onUsage: () => {},
+      createEngine: () => {
+        if (fail) throw new Error('boom');
+        return fakeEngine([{ type: 'text', delta: 'ok' }]);
+      },
+    });
+    await runner.ask({ mode: 'transcript' });
+    expect(sent.at(-1)).toEqual(['answer-done']);
+    fail = false;
+    await runner.ask({ mode: 'transcript' });
+    expect(sent).toContainEqual(['answer-delta', { delta: 'ok' }]);
+  });
+});
+
+it('cost reporter sends every total and warns once at the budget', () => {
+  const { sent, emit } = recorder();
+  const meter = new CostMeter();
+  const report = createCostReporter(meter, 4, emit);
+  report();
+  meter.addClaude(1_000_000, 0, 'claude-opus-5-6'); // $4
+  report();
+  report();
+  expect(sent.filter(([c]) => c === 'cost')).toHaveLength(3);
+  expect(sent.filter(([c]) => c === 'banner')).toHaveLength(1);
+});
+
+it('caption feed sends only new or changed utterances, keyed by position', () => {
+  const { sent, emit } = recorder();
+  const feed = createCaptionFeed(emit);
+  const one = { speaker: 'them' as const, text: 'hel', at: 1, final: false };
+  const two = { speaker: 'you' as const, text: 'yes', at: 2, final: true };
+  feed([one]);
+  feed([one, two]);
+  feed([{ ...one, final: true }, two]);
+  expect(sent.map(([, p]) => p)).toEqual([
+    { ch: 'them', text: 'hel', id: 0, final: false },
+    { ch: 'you', text: 'yes', id: 1, final: true },
+    { ch: 'them', text: 'hel', id: 0, final: true },
+  ]);
+});
+
+it('maskKey never reveals more than the ends', () => {
+  expect(maskKey('sk-abcdefghijklmnop')).toBe('sk-…mnop');
+  expect(maskKey('short')).toBe('…');
+  expect(maskKey(undefined)).toBe('');
+});

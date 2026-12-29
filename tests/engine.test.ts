@@ -277,3 +277,11 @@ test('a refusal or a cut-off answer is reported', async () => {
   expect(answer(events)).toBe('half');
   expect(events.at(-1)).toMatchObject({ type: 'error', message: expect.stringMatching(/cut off/i) });
 });
+
+test('missing credentials are explained rather than quoted from the SDK', async () => {
+  const sdk = new Error('Could not resolve authentication method. Expected either apiKey or authToken to be set.');
+  const { engine } = setup([{ error: sdk }]);
+  expect(await run(engine)).toEqual([
+    { type: 'error', message: 'No Anthropic credentials — add a key in Settings or run `ant auth login`' },
+  ]);
+});

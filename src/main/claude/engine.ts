@@ -240,6 +240,9 @@ function describe(error: unknown): string {
   if (error instanceof RateLimitError) return 'Anthropic rate limit or spend limit reached (429). Try again shortly.';
   if (error instanceof APIConnectionError) return 'Could not reach Anthropic. Check your internet connection.';
   const raw = error instanceof Error ? error.message : String(error);
+  if (raw.includes('Could not resolve authentication method')) {
+    return 'No Anthropic credentials — add a key in Settings or run `ant auth login`';
+  }
   const detail = redactSecrets(raw).slice(0, 300);
   if (error instanceof APIError) return `Anthropic API error: ${detail}`;
   return `Claude request failed: ${detail}`;

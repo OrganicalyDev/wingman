@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { getKeys, setKeys, type KeyDeps } from '../src/main/keys';
+import { getKeys, setKeys, storedKeysUnreadable, type KeyDeps } from '../src/main/keys';
 
 let dir: string;
 let deps: KeyDeps;
@@ -56,4 +56,14 @@ test('an unreadable key file is ignored', () => {
 test('setKeys refuses to write when secure storage is unavailable', () => {
   expect(() => setKeys({ openai: 'o' }, { env: {}, envPath: deps.envPath })).toThrow(/secure storage/i);
   expect(existsSync(deps.store!.file)).toBe(false);
+});
+
+test('an unreadable key file is reported, and backed up before being overwritten', () => {
+  expect(storedKeysUnreadable(deps)).toBe(false);
+  writeFileSync(deps.store!.file, 'garbage');
+  expect(storedKeysUnreadable(deps)).toBe(true);
+  setKeys({ openai: 'o' }, deps);
+  expect(readFileSync(`${deps.store!.file}.bak`, 'utf8')).toBe('garbage');
+  expect(getKeys(deps)).toEqual({ openai: 'o' });
+  expect(storedKeysUnreadable(deps)).toBe(false);
 });
