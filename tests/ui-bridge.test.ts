@@ -134,3 +134,29 @@ it('warns again at every further $20 above the limit, with the current figure', 
     ['80.00', '100.00', '165.00', '180.00'].map((n) => `Budget warning: this run has cost about $${n} (limit $80).`),
   );
 });
+
+it('tryAsk starts when idle and is silently skipped while busy', async () => {
+  const sent: Array<[string, any]> = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const runner = new AskRunner({
+    emit: (channel, ...payload) => void sent.push([channel, payload[0]]),
+    onUsage: () => {},
+    createEngine: () => ({
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *ask() {
+        await gate;
+        yield { type: 'text', delta: 'done' } as const;
+      },
+    }),
+  });
+  expect(runner.tryAsk({ mode: 'transcript', question: 'first?' })).toBe(true);
+  await Promise.resolve();
+  expect(runner.tryAsk({ mode: 'transcript', question: 'second?' })).toBe(false);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const banners = sent.filter(([c]) => c === 'banner');
+  expect(banners).toEqual([]);
+  const starts = sent.filter(([c]) => c === 'answer-start').map(([, p]) => p.question);
+  expect(starts).toEqual(['first?']);
+});

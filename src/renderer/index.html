@@ -17,7 +17,7 @@
         <button type="button" id="mute" hidden>Mute</button>
         <button type="button" id="ask">✦ Ask</button>
         <button type="button" data-tab="transcript">Transcript</button>
-        <button type="button" id="notes">Notes</button>
+        <button type="button" data-tab="notes">Notes</button>
         <button type="button" data-tab="settings">Settings</button>
         <button type="button" id="hide">Hide</button>
         <button type="button" id="quit" aria-label="Quit">✕</button>
@@ -29,6 +29,7 @@
         <nav class="tabs">
           <button type="button" data-tab="transcript">Transcript</button>
           <button type="button" data-tab="answer">Answer</button>
+          <button type="button" data-tab="notes">Notes</button>
           <button type="button" data-tab="settings">Settings</button>
           <button type="button" id="collapse" aria-label="Close panel">▲</button>
         </nav>
@@ -48,6 +49,15 @@
           </form>
         </section>
 
+        <section class="page" id="page-notes">
+          <div class="notes-head">
+            <button type="button" id="notes-back" hidden>← All meetings</button>
+            <span class="notes-title" id="notes-title">Meetings</span>
+            <button type="button" id="notes-folder">Open folder</button>
+          </div>
+          <div class="scroll" id="notes-view"><p class="empty">No meetings yet.</p></div>
+        </section>
+
         <section class="page" id="page-settings">
           <form class="scroll" id="settings-form" autocomplete="off">
             <label for="key-anthropic">Anthropic API key</label>
@@ -65,9 +75,11 @@
             <div class="key-row">
               <button type="submit">Save keys</button>
               <label class="check"><input type="checkbox" id="web-search" /> Web search</label>
+              <label class="check"><input type="checkbox" id="auto-answer" /> Auto-answer</label>
             </div>
             <p class="note">
               Live captions need an OpenAI key; asking works without one. A blank field keeps the saved key.
+              Auto-answer starts an answer whenever the other side asks a question (each costs a few cents).
               Hide: Ctrl+Alt+H, or starting Wingman again, brings it back.
             </p>
           </form>

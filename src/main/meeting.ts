@@ -5,7 +5,8 @@ import type { Emit } from '../preload';
 import type { Config } from './config';
 import type { NotesClient, WriteNotes } from './notes';
 import { wireStt, type SttProvider } from './stt/provider';
-import { TranscriptStore, type Speaker } from './transcript';
+import { detectQuestion } from './question';
+import { TranscriptStore, type Speaker, type Utterance } from './transcript';
 import { createCaptionFeed } from './ui-bridge';
 
 /** 16 kHz mono PCM16. */
@@ -31,6 +32,8 @@ export interface MeetingDeps {
   capture: { start(): void; stop(): void };
   /** Starts a new conversation with Claude. */
   resetConversation(): void;
+  /** Answer this question from the other side now; skipped quietly if an answer is running. */
+  autoAsk?(question: string): void;
   createClient(): NotesClient;
   writeNotes: WriteNotes;
   onSttAudio?(seconds: number): void;
@@ -56,6 +59,8 @@ interface Run {
   connectTimer?: ReturnType<typeof setTimeout>;
   warnedDown: boolean;
   warnedError: boolean;
+  /** The newest finished utterance from the other side already weighed for an auto-answer. */
+  weighedThem?: string;
   startedAt: number;
   unsubscribe: () => void;
 }
@@ -118,7 +123,10 @@ export class Meeting {
     this.transcript = store;
     this.captions = createCaptionFeed(this.deps.emit);
     store.onChange(() => {
-      if (this.transcript === store) this.captions(store.full());
+      if (this.transcript !== store) return;
+      const utterances = store.full();
+      this.captions(utterances);
+      this.maybeAutoAsk(run, utterances);
     });
     this.deps.resetConversation();
     this.state = 'recording';
@@ -239,6 +247,21 @@ export class Meeting {
   }
 
   /** STT retries for ever and only logs why, so the user is told here that captions are missing. */
+  /** A question that just became the other side's newest finished utterance starts an answer. */
+  private maybeAutoAsk(run: Run, utterances: Utterance[]): void {
+    if (!this.deps.cfg.autoAnswer || this.state !== 'recording' || this.run !== run || run.muted) return;
+    for (let i = utterances.length - 1; i >= 0; i--) {
+      const u = utterances[i];
+      if (!u.final || u.speaker !== 'them') continue;
+      const key = `${i}:${u.text}`;
+      if (run.weighedThem === key) return; // nothing new from them
+      run.weighedThem = key;
+      const question = detectQuestion(u.text);
+      if (question) this.deps.autoAsk?.(question);
+      return;
+    }
+  }
+
   private watchConnection(run: Run, stt: SttProvider): void {
     const current = () => this.run === run && this.state === 'recording';
     const expect = () => {

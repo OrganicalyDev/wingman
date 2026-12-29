@@ -30,6 +30,13 @@ export class AskRunner {
     this.engine?.reset?.();
   }
 
+  /** An automatic ask: quietly skipped while an answer is already running. True when started. */
+  tryAsk(req: AskRequest): boolean {
+    if (this.busy) return false;
+    void this.ask(req);
+    return true;
+  }
+
   async ask(req: AskRequest): Promise<void> {
     const { emit } = this.deps;
     const banner = (text: string, kind: BannerEvent['kind']) => emit('banner', { text, kind });

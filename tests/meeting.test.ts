@@ -426,3 +426,44 @@ describe('registerHotkeys', () => {
     expect(warnings).toEqual(['hotkey Ctrl+Alt+S, Ctrl+Alt+M in use']);
   });
 });
+
+describe('auto-answer', () => {
+  it('asks when the other side finishes a question', () => {
+    const asked: string[] = [];
+    const { meeting } = setup({ autoAsk: (q) => asked.push(q) });
+    meeting.start();
+    meeting.transcript.finalizeUtterance('them', 'Okay. How does your billing flow handle refunds?');
+    expect(asked).toEqual(['How does your billing flow handle refunds?']);
+  });
+
+  it('weighs each utterance once and ignores statements and its own voice', () => {
+    const asked: string[] = [];
+    const { meeting } = setup({ autoAsk: (q) => asked.push(q) });
+    meeting.start();
+    meeting.transcript.finalizeUtterance('them', 'We shipped the rewrite last week.');
+    meeting.transcript.addDelta('them', 'still talking');
+    meeting.transcript.finalizeUtterance('you', 'Should I mention the costs?');
+    expect(asked).toEqual([]);
+    meeting.transcript.finalizeUtterance('them', 'What did that cost?');
+    meeting.transcript.addDelta('you', 'well');
+    expect(asked).toEqual(['What did that cost?']);
+  });
+
+  it('stays quiet while muted, after the meeting, and when turned off', () => {
+    const asked: string[] = [];
+    const first = setup({ autoAsk: (q) => asked.push(q) });
+    first.meeting.start();
+    first.meeting.toggleMute();
+    first.meeting.transcript.finalizeUtterance('them', 'What is the plan here?');
+    expect(asked).toEqual([]);
+    const store = first.meeting.transcript;
+    void first.meeting.end();
+    store.finalizeUtterance('them', 'Did we lose you? What is the plan?');
+    expect(asked).toEqual([]);
+
+    const off = setup({ cfg: mergeConfig({ autoAnswer: false }), autoAsk: (q) => asked.push(q) });
+    off.meeting.start();
+    off.meeting.transcript.finalizeUtterance('them', 'What is the plan here?');
+    expect(asked).toEqual([]);
+  });
+});

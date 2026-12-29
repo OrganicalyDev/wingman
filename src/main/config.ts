@@ -7,6 +7,8 @@ export interface Config {
   effort: 'low' | 'medium' | 'high';
   sttModel: string;
   webSearch: boolean;
+  /** Answer a question from the other side as soon as the captions catch it. */
+  autoAnswer: boolean;
   transcriptWindowMinutes: number;
   /** Relative paths are relative to the project root. */
   notesDir: string;
@@ -32,6 +34,7 @@ const DEFAULTS: Config = {
   effort: 'low',
   sttModel: 'gpt-4o-mini-transcribe',
   webSearch: true,
+  autoAnswer: true,
   transcriptWindowMinutes: 15,
   notesDir: 'meetings',
   sessionIndex: { days: 14, allowProjects: [], blockProjects: [] },
@@ -60,7 +63,14 @@ export function loadConfig(file: string = defaultConfigPath): Config {
   return mergeConfig(readPartial(file));
 }
 
-/** Writes the settings-panel toggle back, leaving the other settings as they are. */
+/** Writes the settings-panel toggles back, leaving the other settings as they are. */
+export function saveToggles(
+  update: Partial<Pick<Config, 'webSearch' | 'autoAnswer'>>,
+  file: string = defaultConfigPath,
+): void {
+  writeFileSync(file, `${JSON.stringify({ ...readPartial(file), ...update }, null, 2)}\n`);
+}
+
 export function saveWebSearch(webSearch: boolean, file: string = defaultConfigPath): void {
-  writeFileSync(file, `${JSON.stringify({ ...readPartial(file), webSearch }, null, 2)}\n`);
+  saveToggles({ webSearch }, file);
 }

@@ -28,10 +28,25 @@ const CHANNELS = [
   'quit',
   'save-keys',
   'set-web-search',
+  'set-auto-answer',
 ] as const;
 
+/** Request/response channels (ipcRenderer.invoke). */
+const INVOKE_CHANNELS = ['meetings-list', 'meeting-notes'] as const;
+
 export type Channel = (typeof CHANNELS)[number];
+export type InvokeChannel = (typeof INVOKE_CHANNELS)[number];
 export type AudioChannel = 'them' | 'you';
+
+export interface MeetingEntry {
+  /** The folder name, e.g. `2026-12-29-2248`. */
+  name: string;
+  hasNotes: boolean;
+}
+export interface InvokeResults {
+  'meetings-list': { meetings: MeetingEntry[] };
+  'meeting-notes': { markdown: string } | { error: string };
+}
 
 export interface StateEvent {
   recording: boolean;
@@ -47,6 +62,7 @@ export interface SettingsEvent {
   /** Keys that come from the environment or .env, which win over saved ones. */
   fromEnv: { anthropic: boolean; openai: boolean };
   webSearch: boolean;
+  autoAnswer: boolean;
 }
 export interface CaptionEvent {
   ch: AudioChannel;
@@ -106,6 +122,12 @@ const api = {
   /** `pcm` is 16 kHz mono PCM16. */
   sendAudio(channel: AudioChannel, pcm: ArrayBuffer): void {
     api.send('audio-chunk', { channel, pcm });
+  },
+  async invoke<K extends InvokeChannel>(channel: K, ...args: unknown[]): Promise<InvokeResults[K]> {
+    if (!(INVOKE_CHANNELS as readonly string[]).includes(channel)) {
+      throw new Error(`IPC channel not allowed: ${channel}`);
+    }
+    return (await ipcRenderer.invoke(channel, ...args)) as InvokeResults[K];
   },
 };
 

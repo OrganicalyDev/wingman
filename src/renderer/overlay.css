@@ -29,12 +29,18 @@ body {
   background: rgba(18, 20, 28, 0.82);
 }
 
+/* The bar is the drag handle: grab any spot that is not a button to move the overlay. */
 .bar {
   flex: 0 0 54px;
   display: flex;
   align-items: center;
   gap: 5px;
   padding: 0 10px 0 18px;
+  -webkit-app-region: drag;
+}
+
+.bar button {
+  -webkit-app-region: no-drag;
 }
 
 .dot {
@@ -147,10 +153,16 @@ button.armed {
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
 
+/* Like the bar, the tab row doubles as a drag handle when the panel is open. */
 .tabs {
   display: flex;
   gap: 6px;
   padding: 8px 14px;
+  -webkit-app-region: drag;
+}
+
+.tabs button {
+  -webkit-app-region: no-drag;
 }
 
 #collapse {
@@ -214,6 +226,42 @@ footer {
 }
 
 .interim {
+  opacity: 0.6;
+}
+
+/* --- the notes tab --- */
+
+.notes-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 8px;
+}
+
+.notes-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.meeting-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+.meeting-item .badge {
+  flex: none;
+  font-size: 11px;
   opacity: 0.6;
 }
 

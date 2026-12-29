@@ -5,7 +5,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import type { AudioChannel, Emit, KeysUpdate } from '../preload';
 import { AnswerEngine, type AskRequest } from './claude/engine';
-import { defaultConfigPath, loadConfig, mergeConfig, saveWebSearch, type Config } from './config';
+import { defaultConfigPath, loadConfig, mergeConfig, saveToggles, type Config } from './config';
+import { listMeetings, meetingDir, readMeetingNotes } from './meetings-browser';
 
 // Packaged, the checkout paths sit inside the read-only app archive, so user files move out.
 const configPath = () =>
@@ -175,6 +176,7 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
     subscribeAudio: onAudioChunk,
     capture: { start: () => emit('capture-start'), stop: () => emit('capture-stop') },
     resetConversation: () => asks.reset(),
+    autoAsk: (question) => void asks.tryAsk({ mode: 'transcript', question }),
     createClient: () => {
       const { anthropic: apiKey } = getKeys();
       return new Anthropic(apiKey ? { apiKey } : {});
@@ -270,6 +272,7 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
       openai: maskKey(keys.openai),
       fromEnv: { anthropic: !!process.env.ANTHROPIC_API_KEY, openai: !!process.env.OPENAI_API_KEY },
       webSearch: cfg.webSearch,
+      autoAnswer: cfg.autoAnswer,
     });
   };
 
@@ -314,21 +317,28 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
     emit('banner', { kind: 'info', text: `Keys saved.${captionsNote}` });
   });
 
-  ipcMain.on('set-web-search', (_event, on: unknown) => {
-    cfg.webSearch = on === true; // the engine reads this on every ask
+  const setToggle = (name: 'webSearch' | 'autoAnswer', label: string) => (_event: unknown, on: unknown) => {
+    cfg[name] = on === true; // the engine and the meeting read cfg on every use
     try {
-      saveWebSearch(cfg.webSearch, configPath());
+      saveToggles({ [name]: cfg[name] }, configPath());
     } catch (error) {
       console.error('could not save config.json:', (error as Error).message);
-      emit('banner', { kind: 'warn', text: 'Web search changed for this run only: config.json could not be written.' });
+      emit('banner', { kind: 'warn', text: `${label} changed for this run only: config.json could not be written.` });
     }
     sendSettings();
-  });
+  };
+  ipcMain.on('set-web-search', setToggle('webSearch', 'Web search'));
+  ipcMain.on('set-auto-answer', setToggle('autoAnswer', 'Auto-answer'));
 
   ipcMain.on('meeting-toggle', () => meeting.toggle());
   ipcMain.on('mute-toggle', () => meeting.toggleMute());
-  ipcMain.on('open-notes', () => {
-    const folder = meeting.dir ?? notesRoot;
+  ipcMain.handle('meetings-list', () => ({ meetings: listMeetings(notesRoot) }));
+  ipcMain.handle('meeting-notes', (_event, name: unknown) => {
+    const markdown = readMeetingNotes(notesRoot, name);
+    return markdown === null ? { error: 'This meeting could not be read.' } : { markdown };
+  });
+  ipcMain.on('open-notes', (_event, name: unknown) => {
+    const folder = meetingDir(notesRoot, name) ?? meeting.dir ?? notesRoot;
     mkdirSync(folder, { recursive: true });
     void shell.openPath(folder).then((error) => {
       if (error) emit('banner', { kind: 'error', text: 'The notes folder could not be opened.' });

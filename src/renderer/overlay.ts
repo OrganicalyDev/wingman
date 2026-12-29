@@ -1,7 +1,8 @@
 // The overlay: a bar, banners and a panel with Transcript, Answer and Settings tabs.
-import type { BannerEvent, KeysUpdate, MainEvents } from '../preload';
+import type { BannerEvent, KeysUpdate, MainEvents, MeetingEntry } from '../preload';
 import { startCapture, stopCapture } from './audio';
 import { renderMarkdown } from './markdown';
+import { formatMeetingName } from './notes-view';
 
 const BAR_HEIGHT = 56;
 const PANEL_HEIGHT = 420;
@@ -10,7 +11,7 @@ const MAX_BANNERS = 3;
 const INFO_MS = 6000;
 const HIDE_CONFIRM_MS = 3000;
 
-type Tab = 'transcript' | 'answer' | 'settings';
+type Tab = 'transcript' | 'answer' | 'notes' | 'settings';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const { wingman } = window;
@@ -39,9 +40,10 @@ function fitWindow(): void {
 function show(tab: Tab | null): void {
   openTab = tab;
   $('panel').hidden = !tab;
-  for (const name of ['transcript', 'answer', 'settings']) $(`page-${name}`).hidden = name !== tab;
+  for (const name of ['transcript', 'answer', 'notes', 'settings']) $(`page-${name}`).hidden = name !== tab;
   document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   if (tab === 'transcript') $('transcript').scrollTop = $('transcript').scrollHeight;
+  if (tab === 'notes') void showMeetingList();
   fitWindow();
 }
 
@@ -113,8 +115,73 @@ on('state', ({ recording, muted, elapsedSec, captions }) => {
 
 click('meeting', () => wingman.send('meeting-toggle'));
 click('mute', () => wingman.send('mute-toggle'));
-click('notes', () => wingman.send('open-notes'));
 click('quit', () => wingman.send('quit'));
+
+// --- the notes tab: all past meetings, readable in place ---
+
+/** The meeting open in the viewer, or null while the list is shown. */
+let openMeeting: string | null = null;
+
+const emptyLine = (text: string): HTMLElement => {
+  const p = document.createElement('p');
+  p.className = 'empty';
+  p.textContent = text;
+  return p;
+};
+
+async function showMeetingList(): Promise<void> {
+  openMeeting = null;
+  $('notes-back').hidden = true;
+  $('notes-title').textContent = 'Meetings';
+  const view = $('notes-view');
+  let meetings: MeetingEntry[];
+  try {
+    ({ meetings } = await wingman.invoke('meetings-list'));
+  } catch {
+    return view.replaceChildren(emptyLine('The meetings folder could not be read.'));
+  }
+  if (openMeeting !== null) return; // a meeting was opened while the list loaded
+  if (!meetings.length) {
+    return view.replaceChildren(emptyLine('No meetings yet. Notes land here after your first one.'));
+  }
+  view.replaceChildren(
+    ...meetings.map(({ name, hasNotes }) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'meeting-item';
+      const when = document.createElement('span');
+      when.textContent = formatMeetingName(name);
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = hasNotes ? 'notes' : 'transcript only';
+      item.append(when, badge);
+      item.addEventListener('click', () => void showMeeting(name));
+      return item;
+    }),
+  );
+  view.scrollTop = 0;
+}
+
+async function showMeeting(name: string): Promise<void> {
+  openMeeting = name;
+  $('notes-back').hidden = false;
+  $('notes-title').textContent = formatMeetingName(name);
+  const view = $('notes-view');
+  view.replaceChildren(emptyLine('Loading…'));
+  let result: { markdown: string } | { error: string };
+  try {
+    result = await wingman.invoke('meeting-notes', name);
+  } catch {
+    result = { error: 'This meeting could not be read.' };
+  }
+  if (openMeeting !== name) return; // the user moved on while the file loaded
+  if ('markdown' in result) view.innerHTML = renderMarkdown(result.markdown);
+  else view.replaceChildren(emptyLine(result.error));
+  view.scrollTop = 0;
+}
+
+click('notes-back', () => void showMeetingList());
+click('notes-folder', () => wingman.send('open-notes', openMeeting ?? undefined));
 
 // Hiding asks for a second click: a hidden overlay gives no sign that it is still there.
 let hideArmed: ReturnType<typeof setTimeout> | undefined;
@@ -178,7 +245,7 @@ function renderAnswer(): void {
 
 on('answer-start', ({ mode, question }) => {
   answer = '';
-  $('question').textContent = mode === 'typed' ? question : 'Help with the call';
+  $('question').textContent = mode === 'typed' ? question : question ? `They asked: ${question}` : 'Help with the call';
   $('answer').innerHTML = '<p class="empty">Thinking…</p>';
   // Styled, not disabled: a disabled submit button also blocks Enter, and main's refusal would never show.
   $('help-now').classList.add('busy');
@@ -212,6 +279,7 @@ on('focus-ask', focusAsk);
 
 const keyInputs = { anthropic: $<HTMLInputElement>('key-anthropic'), openai: $<HTMLInputElement>('key-openai') };
 const webSearch = $<HTMLInputElement>('web-search');
+const autoAnswer = $<HTMLInputElement>('auto-answer');
 
 on('settings', (settings) => {
   for (const name of ['anthropic', 'openai'] as const) {
@@ -226,6 +294,7 @@ on('settings', (settings) => {
           : 'Not set: captions are off.';
   }
   webSearch.checked = settings.webSearch;
+  autoAnswer.checked = settings.autoAnswer;
   if (settings.openai) {
     for (const item of $('banners').children) {
       if (item.textContent?.startsWith('captions off: no OpenAI key')) item.remove();
@@ -251,6 +320,7 @@ document.querySelectorAll<HTMLElement>('[data-remove]').forEach((button) =>
   }),
 );
 webSearch.addEventListener('change', () => wingman.send('set-web-search', webSearch.checked));
+autoAnswer.addEventListener('change', () => wingman.send('set-auto-answer', autoAnswer.checked));
 
 on('cost', ({ usd }) => {
   $('cost').textContent = `about $${usd.toFixed(3)} this run`;
