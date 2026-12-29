@@ -87,6 +87,37 @@ describe('pattern classes', () => {
     for (const input of cases) gone(input, 'zz9abc', 'b23b1d');
   });
 
+  test('markdown emphasis around labels', () => {
+    for (const input of [
+      '**Password:** zzqq9x',
+      '- **API Key:** zzqq9x',
+      '**Token:** `zzqq9x`',
+      '**Password**: zzqq9x',
+    ]) gone(input, 'zzqq9x');
+  });
+
+  test('pass and camelCase *Pass keys', () => {
+    for (const input of [
+      "auth: { user: 'a@b.co', pass: 'zzqq9x' }",
+      'pass: zzqq9x',
+      'dbPass = "zzqq9x"',
+      'smtpPass: "zzqq9x"',
+    ]) gone(input, 'zzqq9x');
+  });
+
+  test('an earlier vendor mask does not shield the rest of the value', () => {
+    gone('password=sk-abcdefghij1234567890!zzqq9x', 'zzqq9x');
+    gone('password=AKIAIOSFODNN7EXAMPLE.zzqq9x', 'zzqq9x');
+  });
+
+  test('qualified prose and YAML block scalars', () => {
+    gone('The password for staging is zzqq9x', 'zzqq9x');
+    gone('the api key to the sandbox is: zzqq9x', 'zzqq9x');
+    const yaml = gone('password: |\n  zzqq9x\n\n  qqzz8y\nuser: bob', 'zzqq9x', 'qqzz8y');
+    expect(yaml).toContain('user: bob');
+    gone('db:\r\n  - client_secret: >-\r\n      zzqq9x\r\n', 'zzqq9x');
+  });
+
   test('connection string credentials', () => {
     const out = gone('postgres://admin:s3cr3t@db.internal:5432/app', 'admin', 's3cr3t');
     expect(out).toContain('db.internal');
@@ -119,18 +150,22 @@ test('ordinary prose and code identifiers survive', () => {
     'commit 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b fixed calculateMonthlyRecurringRevenueFromInvoices',
     'https://organicaly.example/blog/how-to-rank-for-organic-keywords-in-2026',
     'uuid 123e4567-e89b-12d3-a456-426614174000, task-list and risk-based-prioritisation-of-work',
+    'bypass: enabled, compass: north, surpass = 3',
+    'a one-key mute and a high-token budget; type Token = string | undefined;',
   ].join('\n');
   expect(redactSecrets(text)).toBe(text);
 });
 
 test('redacting twice changes nothing', () => {
-  const once = redactSecrets('password=hunter2 Authorization: Bearer abc123def456 postgres://u:p@h/d');
+  const once = redactSecrets(
+    'password=hunter2 Authorization: Bearer abc123def456 postgres://u:p@h/d\n**Token:** `zz9`\npassword: |\n  zz9\nk = "[redacted]";',
+  );
   expect(redactSecrets(once)).toBe(once);
 });
 
 test('pathological input stays fast', () => {
   const start = Date.now();
-  for (const chunk of ['a', 'A1', 'token', 'password=', 'eyJ', '://', 'sk-', '-----BEGIN PRIVATE KEY-----', '\\']) {
+  for (const chunk of ['a', 'A1', 'token', 'password=', 'eyJ', '://', 'password: |\n', '  \n', 'pass', '**', 'password for ', 'sk-', '-----BEGIN PRIVATE KEY-----', '\\']) {
     redactSecrets(chunk.repeat(Math.ceil(64_000 / chunk.length)));
   }
   expect(Date.now() - start).toBeLessThan(3000);

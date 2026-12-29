@@ -26,13 +26,20 @@ const VALUE = String.raw`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|${'`'}(?:\\.|[^
 const KEYWORD =
   'password|passwd|passphrase|pwd|_pass(?![a-z])|secret|token|api[_ -]?key|access[_-]?key|private[_-]?key|' +
   'account[_-]?key|session[_-]?key|encryption[_-]?key|signing[_-]?key|auth[_-]?key|_auth(?![a-z])|' +
-  'service[_-]?role|credentials?|cookie|connection[_-]?string|(?<![a-z])pw(?=[ \\t]*[:=])';
+  'service[_-]?role|credentials?|cookie|connection[_-]?string|(?<![a-z])pw(?=[ \\t]*[:=])|(?<![a-z])pass(?=["\']?[ \\t]*[:=])';
 
 // keyword (+ rest of the identifier), separator, value
-const ASSIGNMENT = new RegExp(
-  String.raw`((?:${KEYWORD})([\w-]{0,60})(?:\\*["'${'`'}])?\]?\??[ \t]*(?::[ \t]*(?:string|String|str|&str)(?:[ \t]*\|[ \t]*(?:null|undefined|None))?[ \t]*=|=>|={1,3}|!==?|:=|:|\?\?=?|\|\|=?|\|)\s*(?:\[\s*(?=\\*["'${'`'}]))?)(${VALUE.replace('\\3', '\\4')})`,
-  'gi',
-);
+const assignment = (keyword: string, flags: string) =>
+  new RegExp(
+    String.raw`((?:${keyword})([\w-]{0,60})(?:\\*["'${'`'}])?\]?\??[ \t]*(?:[*_~]{1,3}[ \t]*)?(?::[ \t]*(?:string|String|str|&str)(?:[ \t]*\|[ \t]*(?:null|undefined|None))?[ \t]*=|=>|={1,3}|!==?|:=|:|\?\?=?|\|\|=?|\|)(?:[*_~]{1,3}(?=[\s"'${'`'}]))?\s*(?:\[\s*(?=\\*["'${'`'}]))?)(${VALUE.replace('\\3', '\\4')})`,
+    flags,
+  );
+
+const ASSIGNMENTS = [
+  assignment(KEYWORD, 'gi'),
+  // dbPass, smtpPass: case matters here, so that bypass and compass survive.
+  assignment(String.raw`(?<=[a-z])Pass(?![a-z])(?=["']?[ \t]*[:=])`, 'g'),
+];
 
 const CLI_FLAG = new RegExp(
   String.raw`((?<![\w-])--?[\w-]{0,30}(?:password|passwd|token|secret|key)[ \t]+)((?!-)(?:${VALUE}))`,
@@ -58,6 +65,12 @@ const POSITIONAL: RegExp[] = [
   /^([ \t]*[\w-]{0,30}(?:password|passphrase)[ \t]*[:=][ \t]+)[\w!@#$%^&*-]+(?: [\w!@#$%^&*-]+)+(?=[ \t]*$)/gim,
 ];
 
+// "password: |" followed by more deeply indented lines.
+const YAML_BLOCK = new RegExp(
+  String.raw`^(([ \t]*)(?:- )?[\w.-]{0,30}?(?:${KEYWORD})[\w-]{0,30}[ \t]*:[ \t]*[|>][0-9+-]{0,3}[ \t]*\r?\n)(?:(?:[ \t]*\r?\n)*\2[ \t]+\S[^\n]*(?:\n|$))+`,
+  'gim',
+);
+
 const TYPE = '(?:string|number|boolean|null|undefined|any|unknown)(?:\\[\\])?';
 // Unquoted values that are plainly code rather than a secret.
 const CODE_VALUE = [
@@ -66,8 +79,9 @@ const CODE_VALUE = [
   /^(?:process\.env|import\.meta\.env|os\.environ|req|this|config|cfg|env|self)(?:\??\.[A-Za-z_]\w*)+$/,
   /^[A-Za-z_$]+(?:\.[A-Za-z_$]+)*\((?!\d)/,
   /^[[\](){}]*$/,
+  /^[|>][0-9+-]{0,3}$/, // YAML block indicator; YAML_BLOCK masks what follows
 ];
-const PLACEHOLDER = /^(?:\[redacted\].*|\$\{[A-Za-z_]\w*\}|\$(?:[A-Z_][A-Z0-9_]*|[a-z_][A-Za-z_]*)|%\w+%|<[\w -]*>)?$/;
+const PLACEHOLDER = /^(?:\[redacted\][;,)}\]]*|\$\{[A-Za-z_]\w*\}|\$(?:[A-Z_][A-Z0-9_]*|[a-z_][A-Za-z_]*)|%\w+%|<[\w -]*>)?$/;
 
 function maskValue(value: string): string {
   const quote = /^\\*["'`]/.exec(value)?.[0];
@@ -120,17 +134,20 @@ export function redactSecrets(text: string): string {
   );
   out = out.replace(/(cookie[ \t]*:[ \t]*)(?=[^\n"'=]{1,200}=)[^\n"']+/gi, `$1${MARK}`);
 
+  out = out.replace(YAML_BLOCK, (_all, head: string, indent: string) => `${head}${indent}  ${MARK}\n`);
   for (const re of POSITIONAL) out = out.replace(re, `$1${MARK}`);
-  out = out.replace(ASSIGNMENT, (all, head: string, suffix: string, value: string) => {
-    // max_tokens: 4096 and friends are counts, not credentials.
-    if (/token$/i.test(head.slice(0, head.toLowerCase().indexOf('token') + 5)) && /^s/i.test(suffix) && /^\d+\b/.test(value)) {
-      return all;
-    }
-    return head + maskValue(value);
-  });
+  for (const re of ASSIGNMENTS) {
+    out = out.replace(re, (all, head: string, suffix: string, value: string) => {
+      // max_tokens: 4096 and friends are counts, not credentials.
+      if (/token$/i.test(head.slice(0, head.toLowerCase().indexOf('token') + 5)) && /^s/i.test(suffix) && /^\d+\b/.test(value)) {
+        return all;
+      }
+      return head + maskValue(value);
+    });
+  }
   out = out.replace(CLI_FLAG, (_all, head: string, value: string) => head + maskValue(value));
   out = out.replace(
-    /\b((?:password|passwd|passphrase|secret|token|api key) is:?[ \t]+)(?=\S{0,100}\d)\S{4,}/gi,
+    /\b((?:password|passwd|passphrase|secret|token|api key)(?: (?:for|to|of)(?: (?:the|a|an|our|my))? [\w.-]{1,30}){0,2} is:?[ \t]+)(?=\S{0,100}\d)\S{4,}/gi,
     `$1${MARK}`,
   );
 
