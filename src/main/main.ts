@@ -5,7 +5,13 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import type { AudioChannel, Emit, KeysUpdate } from '../preload';
 import { AnswerEngine, type AskRequest } from './claude/engine';
-import { loadConfig, mergeConfig, saveWebSearch, type Config } from './config';
+import { defaultConfigPath, loadConfig, mergeConfig, saveWebSearch, type Config } from './config';
+
+// Packaged, the checkout paths sit inside the read-only app archive, so user files move out.
+const configPath = () =>
+  app.isPackaged ? path.join(app.getPath('userData'), 'config.json') : defaultConfigPath;
+const notesBase = () =>
+  app.isPackaged ? path.join(app.getPath('documents'), 'Wingman') : app.getAppPath();
 import { CostMeter } from './cost';
 import { createWavDump } from './debug-wav';
 import { registerHotkeys } from './hotkeys';
@@ -160,7 +166,7 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
     },
   });
 
-  const notesRoot = path.resolve(app.getAppPath(), cfg.notesDir);
+  const notesRoot = path.resolve(notesBase(), cfg.notesDir);
   const meeting = new Meeting({
     cfg,
     notesRoot,
@@ -311,7 +317,7 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
   ipcMain.on('set-web-search', (_event, on: unknown) => {
     cfg.webSearch = on === true; // the engine reads this on every ask
     try {
-      saveWebSearch(cfg.webSearch);
+      saveWebSearch(cfg.webSearch, configPath());
     } catch (error) {
       console.error('could not save config.json:', (error as Error).message);
       emit('banner', { kind: 'warn', text: 'Web search changed for this run only: config.json could not be written.' });
@@ -358,7 +364,7 @@ void app.whenReady().then(() => {
   const warnings: string[] = [];
   let cfg: Config;
   try {
-    cfg = loadConfig();
+    cfg = loadConfig(configPath());
   } catch (error) {
     console.error('could not read config.json:', (error as Error).message);
     cfg = mergeConfig({});

@@ -39,7 +39,8 @@ const DEFAULTS: Config = {
 };
 
 // Both src/main (tests) and dist/main (bundle) sit two levels below the root.
-const CONFIG_PATH = path.resolve(__dirname, '../../config.json');
+// A packaged app passes its own writable path instead; this default only fits a checkout.
+export const defaultConfigPath = path.resolve(__dirname, '../../config.json');
 
 export function mergeConfig(partial: Partial<Config>): Config {
   const defaults = structuredClone(DEFAULTS);
@@ -55,11 +56,11 @@ export function mergeConfig(partial: Partial<Config>): Config {
 const readPartial = (file: string): Partial<Config> =>
   existsSync(file) ? JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : {};
 
-export function loadConfig(): Config {
-  return mergeConfig(readPartial(CONFIG_PATH));
+export function loadConfig(file: string = defaultConfigPath): Config {
+  return mergeConfig(readPartial(file));
 }
 
 /** Writes the settings-panel toggle back, leaving the other settings as they are. */
-export function saveWebSearch(webSearch: boolean, file: string = CONFIG_PATH): void {
+export function saveWebSearch(webSearch: boolean, file: string = defaultConfigPath): void {
   writeFileSync(file, `${JSON.stringify({ ...readPartial(file), webSearch }, null, 2)}\n`);
 }
