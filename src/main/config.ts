@@ -9,6 +9,8 @@ export interface Config {
   webSearch: boolean;
   /** Answer a question from the other side as soon as the captions catch it. */
   autoAnswer: boolean;
+  /** While you talk, keep a cue card of supporting specifics beside the Q&A. */
+  cueCards: boolean;
   transcriptWindowMinutes: number;
   /** Relative paths are relative to the project root. */
   notesDir: string;
@@ -35,6 +37,7 @@ const DEFAULTS: Config = {
   sttModel: 'gpt-4o-mini-transcribe',
   webSearch: true,
   autoAnswer: true,
+  cueCards: true,
   transcriptWindowMinutes: 15,
   notesDir: 'meetings',
   sessionIndex: { days: 14, allowProjects: [], blockProjects: [] },
@@ -65,7 +68,7 @@ export function loadConfig(file: string = defaultConfigPath): Config {
 
 /** Writes the settings-panel toggles back, leaving the other settings as they are. */
 export function saveToggles(
-  update: Partial<Pick<Config, 'webSearch' | 'autoAnswer'>>,
+  update: Partial<Pick<Config, 'webSearch' | 'autoAnswer' | 'cueCards'>>,
   file: string = defaultConfigPath,
 ): void {
   writeFileSync(file, `${JSON.stringify({ ...readPartial(file), ...update }, null, 2)}\n`);

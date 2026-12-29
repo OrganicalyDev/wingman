@@ -310,6 +310,37 @@ on('answer-done', () => {
   else $('answer').innerHTML = '<p class="empty">No answer.</p>';
 });
 
+// --- cue card: its own stream, so it never touches a running answer ---
+
+let cue = '';
+let cueRender: ReturnType<typeof setTimeout> | undefined;
+
+/** A refresh with nothing to say keeps the previous card. */
+const cueIdle = () => cue.trim() === '' || cue.trim() === '(listening)';
+
+function renderCue(): void {
+  clearTimeout(cueRender);
+  cueRender = undefined;
+  if (cueIdle()) return;
+  $('cue-card').hidden = false;
+  $('cue').innerHTML = renderMarkdown(cue);
+}
+
+on('cue-start', () => {
+  cue = '';
+  $('cue-live').hidden = false;
+});
+on('cue-delta', ({ delta }) => {
+  cue += delta;
+  cueRender ??= setTimeout(renderCue, 120);
+});
+on('cue-done', () => {
+  $('cue-live').hidden = true;
+  renderCue();
+  // Proactive by design: surface the card when nothing else is on screen, never steal an open tab.
+  if (!cueIdle() && openTab === null) show('answer');
+});
+
 // Enter submits: a typed question, or with an empty box, help with the call.
 $('ask-form').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -328,6 +359,7 @@ on('focus-ask', focusAsk);
 const keyInputs = { anthropic: $<HTMLInputElement>('key-anthropic'), openai: $<HTMLInputElement>('key-openai') };
 const webSearch = $<HTMLInputElement>('web-search');
 const autoAnswer = $<HTMLInputElement>('auto-answer');
+const cueCards = $<HTMLInputElement>('cue-cards');
 
 on('settings', (settings) => {
   for (const name of ['anthropic', 'openai'] as const) {
@@ -343,6 +375,7 @@ on('settings', (settings) => {
   }
   webSearch.checked = settings.webSearch;
   autoAnswer.checked = settings.autoAnswer;
+  cueCards.checked = settings.cueCards;
   if (settings.openai) {
     for (const item of $('banners').children) {
       if (item.textContent?.startsWith('captions off: no OpenAI key')) item.remove();
@@ -369,6 +402,7 @@ document.querySelectorAll<HTMLElement>('[data-remove]').forEach((button) =>
 );
 webSearch.addEventListener('change', () => wingman.send('set-web-search', webSearch.checked));
 autoAnswer.addEventListener('change', () => wingman.send('set-auto-answer', autoAnswer.checked));
+cueCards.addEventListener('change', () => wingman.send('set-cue-cards', cueCards.checked));
 
 on('cost', ({ usd }) => {
   $('cost').textContent = `about $${usd.toFixed(3)} this run`;

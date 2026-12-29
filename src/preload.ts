@@ -14,6 +14,9 @@ const CHANNELS = [
   'answer-start',
   'answer-delta',
   'answer-done',
+  'cue-start',
+  'cue-delta',
+  'cue-done',
   'cost',
   'banner',
   'focus-ask',
@@ -29,6 +32,7 @@ const CHANNELS = [
   'save-keys',
   'set-web-search',
   'set-auto-answer',
+  'set-cue-cards',
 ] as const;
 
 /** Request/response channels (ipcRenderer.invoke). */
@@ -65,6 +69,7 @@ export interface SettingsEvent {
   fromEnv: { anthropic: boolean; openai: boolean };
   webSearch: boolean;
   autoAnswer: boolean;
+  cueCards: boolean;
 }
 export interface CaptionEvent {
   ch: AudioChannel;
@@ -83,9 +88,12 @@ export interface MainEvents {
   state: StateEvent;
   settings: SettingsEvent;
   caption: CaptionEvent;
-  'answer-start': { mode: 'transcript' | 'typed'; question: string };
+  'answer-start': { mode: 'transcript' | 'typed' | 'cue'; question: string };
   'answer-delta': { delta: string };
   'answer-done': undefined;
+  'cue-start': undefined;
+  'cue-delta': { delta: string };
+  'cue-done': { failed: boolean };
   cost: { usd: number };
   banner: BannerEvent;
   'focus-ask': undefined;

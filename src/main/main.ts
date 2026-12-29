@@ -21,7 +21,8 @@ import { Meeting } from './meeting';
 import { writeNotes } from './notes';
 import { SessionIndex } from './sessions/indexer';
 import { createStt } from './stt/provider';
-import { AskRunner, createCostReporter, maskKey } from './ui-bridge';
+import { AskRunner, CueRunner, createCostReporter, maskKey } from './ui-bridge';
+import { CueTracker } from './cues';
 
 const WIDTH = 720;
 const HEIGHT = 56;
@@ -145,6 +146,7 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
 
   const index = new SessionIndex(path.join(homedir(), '.claude', 'projects'), cfg.sessionIndex);
   const refresh = () => index.refresh().catch((error: unknown) => console.error('session index failed:', error));
+  const firstScan = refresh();
   setInterval(refresh, INDEX_REFRESH_MS);
 
   const meter = new CostMeter();
@@ -152,7 +154,7 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
   let unreportedSeconds = 0;
   const asks = new AskRunner({
     emit,
-    ready: refresh(),
+    ready: firstScan,
     createEngine: () =>
       new AnswerEngine({
         cfg,
@@ -166,6 +168,22 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
       reportCost();
     },
   });
+  const cues = new CueRunner({
+    emit,
+    ready: firstScan,
+    createEngine: () =>
+      new AnswerEngine({
+        cfg,
+        keys: getKeys(),
+        index,
+        transcript: { window: (minutes, maxChars) => meeting.transcript.window(minutes, maxChars) },
+      }),
+    onUsage: (inputTokens, outputTokens) => {
+      meter.addClaude(inputTokens, outputTokens, cfg.anthropicModel);
+      reportCost();
+    },
+  });
+  const cueTracker = new CueTracker();
 
   const notesRoot = path.resolve(notesBase(), cfg.notesDir);
   const meeting = new Meeting({
@@ -175,8 +193,14 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
     createStt: () => createStt(cfg, { openai: getKeys().openai }),
     subscribeAudio: onAudioChunk,
     capture: { start: () => emit('capture-start'), stop: () => emit('capture-stop') },
-    resetConversation: () => asks.reset(),
+    resetConversation: () => {
+      asks.reset();
+      cueTracker.reset();
+    },
     autoAsk: (question) => void asks.tryAsk({ mode: 'transcript', question }),
+    onYouFinal: (text) => {
+      if (cueTracker.onYouFinal(text, Date.now())) cues.tryRefresh();
+    },
     createClient: () => {
       const { anthropic: apiKey } = getKeys();
       return new Anthropic(apiKey ? { apiKey } : {});
@@ -273,6 +297,7 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
       fromEnv: { anthropic: !!process.env.ANTHROPIC_API_KEY, openai: !!process.env.OPENAI_API_KEY },
       webSearch: cfg.webSearch,
       autoAnswer: cfg.autoAnswer,
+      cueCards: cfg.cueCards,
     });
   };
 
@@ -312,12 +337,13 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
       return emit('banner', { kind: 'error', text: 'Keys were not saved: secure storage failed.' });
     }
     asks.invalidate();
+    cues.invalidate();
     sendSettings();
     const captionsNote = changes.openai ? ' Captions start with the next meeting.' : '';
     emit('banner', { kind: 'info', text: `Keys saved.${captionsNote}` });
   });
 
-  const setToggle = (name: 'webSearch' | 'autoAnswer', label: string) => (_event: unknown, on: unknown) => {
+  const setToggle = (name: 'webSearch' | 'autoAnswer' | 'cueCards', label: string) => (_event: unknown, on: unknown) => {
     cfg[name] = on === true; // the engine and the meeting read cfg on every use
     try {
       saveToggles({ [name]: cfg[name] }, configPath());
@@ -329,6 +355,7 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
   };
   ipcMain.on('set-web-search', setToggle('webSearch', 'Web search'));
   ipcMain.on('set-auto-answer', setToggle('autoAnswer', 'Auto-answer'));
+  ipcMain.on('set-cue-cards', setToggle('cueCards', 'Cue cards'));
 
   ipcMain.on('meeting-toggle', () => meeting.toggle());
   ipcMain.on('mute-toggle', () => meeting.toggleMute());

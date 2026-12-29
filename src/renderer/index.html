@@ -39,6 +39,10 @@
         </section>
 
         <section class="page" id="page-answer">
+          <div class="cue-card" id="cue-card" hidden>
+            <div class="cue-head">Cue card <span class="cue-live" id="cue-live" hidden>updating…</span></div>
+            <div id="cue"></div>
+          </div>
           <div class="scroll" id="answer-scroll">
             <p class="question" id="question"></p>
             <div id="answer"><p class="empty">Type a question and press Enter.</p></div>
@@ -77,10 +81,12 @@
               <button type="submit">Save keys</button>
               <label class="check"><input type="checkbox" id="web-search" /> Web search</label>
               <label class="check"><input type="checkbox" id="auto-answer" /> Auto-answer</label>
+              <label class="check"><input type="checkbox" id="cue-cards" /> Cue cards</label>
             </div>
             <p class="note">
               Live captions need an OpenAI key; asking works without one. A blank field keeps the saved key.
               Auto-answer starts an answer whenever the other side asks a question (each costs a few cents).
+              Cue cards listen to what you are explaining and keep supporting specifics on screen (also a few cents per refresh).
               Hide: Ctrl+Alt+H, or starting Wingman again, brings it back.
             </p>
           </form>

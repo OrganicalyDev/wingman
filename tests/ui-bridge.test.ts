@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '../src/main/claude/engine';
 import { CostMeter } from '../src/main/cost';
-import { AskRunner, createCaptionFeed, createCostReporter, maskKey } from '../src/main/ui-bridge';
+import { AskRunner, CueRunner, createCaptionFeed, createCostReporter, maskKey } from '../src/main/ui-bridge';
 import type { Emit } from '../src/preload';
 
 function recorder() {
@@ -159,4 +159,55 @@ it('tryAsk starts when idle and is silently skipped while busy', async () => {
   expect(banners).toEqual([]);
   const starts = sent.filter(([c]) => c === 'answer-start').map(([, p]) => p.question);
   expect(starts).toEqual(['first?']);
+});
+
+it('CueRunner streams cue events, one refresh at a time, and resets the engine each time', async () => {
+  const sent: Array<[string, any]> = [];
+  let resets = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const cues = new CueRunner({
+    emit: (channel, ...payload) => void sent.push([channel, payload[0]]),
+    onUsage: () => {},
+    createEngine: () => ({
+      reset: () => void resets++,
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *ask(req) {
+        expect(req.mode).toBe('cue');
+        await gate;
+        yield { type: 'text', delta: 'shipped Dec 22' } as const;
+      },
+    }),
+  });
+  expect(cues.tryRefresh()).toBe(true);
+  await Promise.resolve();
+  expect(cues.tryRefresh()).toBe(false);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(resets).toBe(1);
+  expect(sent.map(([c]) => c)).toEqual(['cue-start', 'cue-delta', 'cue-done']);
+  expect(sent[1][1]).toEqual({ delta: 'shipped Dec 22' });
+  expect(sent[2][1]).toEqual({ failed: false });
+  expect(cues.tryRefresh()).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(resets).toBe(2);
+});
+
+it('CueRunner swallows failures: cue-done {failed:true}, no banner', async () => {
+  const sent: Array<[string, any]> = [];
+  const cues = new CueRunner({
+    emit: (channel, ...payload) => void sent.push([channel, payload[0]]),
+    onUsage: () => {},
+    createEngine: () => ({
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *ask() {
+        throw new Error('boom sk-secret');
+        yield { type: 'text', delta: '' } as const;
+      },
+    }),
+  });
+  cues.tryRefresh();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent.filter(([c]) => c === 'banner')).toEqual([]);
+  expect(sent.at(-1)).toEqual(['cue-done', { failed: true }]);
 });

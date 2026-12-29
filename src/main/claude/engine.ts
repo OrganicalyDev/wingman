@@ -7,7 +7,8 @@ import type { TranscriptStore } from '../transcript';
 import { buildTools, runTool } from './tools';
 
 export interface AskRequest {
-  mode: 'transcript' | 'typed';
+  /** `cue`: proactive talking points while the user speaks, not an answer to anyone. */
+  mode: 'transcript' | 'typed' | 'cue';
   question?: string;
   screenshotPng?: Buffer;
 }
@@ -168,12 +169,19 @@ export class AnswerEngine {
     const { transcript, cfg } = this.deps;
     const lines = (maxChars?: number) =>
       transcript.window(cfg.transcriptWindowMinutes, maxChars) || '(nothing has been transcribed)';
-    const instruction = [
-      asked
-        ? `They just asked: "${asked}"`
-        : 'Answer what was just asked in the call. If nothing was asked, give me the most useful thing to say or know right now.',
-      'Give me words I can say out loud as my own: natural spoken sentences, first person, no bullet points, headings or links. Two to five short sentences, unless more is clearly needed.',
-    ].join('\n');
+    const instruction =
+      mode === 'cue'
+        ? [
+            'I am the one talking right now. From the transcript, work out what I am explaining or presenting.',
+            'Give me a cue card for it: the specifics from my sessions, or your knowledge, that back up or correct what I am saying (what actually shipped, dates, names, numbers), then one line on what is worth mentioning next.',
+            'Telegraphic fragments, one per line, at most 80 words in all. No headings, no links, no preamble. If the transcript is too thin to tell what I am talking about, reply with only: (listening)',
+          ].join('\n')
+        : [
+            asked
+              ? `They just asked: "${asked}"`
+              : 'Answer what was just asked in the call. If nothing was asked, give me the most useful thing to say or know right now.',
+            'Give me words I can say out loud as my own: natural spoken sentences, first person, no bullet points, headings or links. Two to five short sentences, unless more is clearly needed.',
+          ].join('\n');
     return {
       sent: [...image, text(`Live transcript:\n${lines()}\n\n${instruction}`)],
       // The next ask brings its own transcript window, so keep only the tail of this one.

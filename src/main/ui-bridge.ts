@@ -61,6 +61,58 @@ export class AskRunner {
   }
 }
 
+/**
+ * The cue card's own lane: one refresh at a time, run in parallel with the AskRunner
+ * so a question from the call never waits on a cue, nor the other way round.
+ */
+export class CueRunner {
+  private engine?: ReturnType<AskRunnerDeps['createEngine']>;
+  private busy = false;
+
+  constructor(private readonly deps: AskRunnerDeps) {}
+
+  /** The engine reads keys when built, so call this after they change. */
+  invalidate(): void {
+    this.engine = undefined;
+  }
+
+  /** Refreshes the cue card; quietly skipped while a refresh is running. True when started. */
+  tryRefresh(): boolean {
+    if (this.busy) return false;
+    this.busy = true;
+    void this.run().finally(() => {
+      this.busy = false;
+    });
+    return true;
+  }
+
+  private async run(): Promise<void> {
+    const { emit } = this.deps;
+    emit('cue-start');
+    let failed = false;
+    try {
+      await this.deps.ready;
+      const engine = (this.engine ??= this.deps.createEngine());
+      // Each refresh stands alone: the transcript window is its context, not past cues.
+      engine.reset?.();
+      for await (const event of engine.ask({ mode: 'cue' })) {
+        if (event.type === 'text') emit('cue-delta', { delta: event.delta });
+        else if (event.type === 'usage') this.deps.onUsage(event.inputTokens, event.outputTokens);
+        else {
+          failed = true;
+          console.error('cue card failed:', event.message);
+        }
+      }
+    } catch (error) {
+      // Proactive help must not nag: failures go to the log, the old card stays up.
+      failed = true;
+      console.error('cue card failed:', (error as Error).name);
+    } finally {
+      emit('cue-done', { failed });
+    }
+  }
+}
+
 /** The budget warning repeats at each further step of this much over the limit. */
 const WARN_STEP_USD = 20;
 

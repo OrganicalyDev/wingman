@@ -467,3 +467,31 @@ describe('auto-answer', () => {
     expect(asked).toEqual([]);
   });
 });
+
+describe('cue cards', () => {
+  it('feeds your finished utterances to the tracker, each once', () => {
+    const heard: string[] = [];
+    const { meeting } = setup({ onYouFinal: (t) => heard.push(t) });
+    meeting.start();
+    meeting.transcript.finalizeUtterance('you', 'We shipped the sitemap rewrite.');
+    meeting.transcript.addDelta('you', 'and the');
+    meeting.transcript.finalizeUtterance('them', 'Nice.');
+    expect(heard).toEqual(['We shipped the sitemap rewrite.']);
+    meeting.transcript.finalizeUtterance('you', 'and the redirects too.');
+    expect(heard).toEqual(['We shipped the sitemap rewrite.', 'and the redirects too.']);
+  });
+
+  it('stays quiet while muted or with cue cards off', () => {
+    const heard: string[] = [];
+    const muted = setup({ onYouFinal: (t) => heard.push(t) });
+    muted.meeting.start();
+    muted.meeting.toggleMute();
+    muted.meeting.transcript.finalizeUtterance('you', 'Here is the plan.');
+    expect(heard).toEqual([]);
+
+    const off = setup({ cfg: mergeConfig({ cueCards: false }), onYouFinal: (t) => heard.push(t) });
+    off.meeting.start();
+    off.meeting.transcript.finalizeUtterance('you', 'Here is the plan.');
+    expect(heard).toEqual([]);
+  });
+});
