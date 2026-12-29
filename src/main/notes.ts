@@ -42,7 +42,11 @@ export const writeNotes: WriteNotes = async (meetingDir, transcript, client, cfg
   return file;
 };
 
-/** A single streamed summarization call with no tools. Throws when there is no usable text. */
+/**
+ * A single streamed summarization call with no tools. Throws when the model
+ * declined, stopped for an unexpected reason, or returned no text. A reply cut
+ * off at the length limit keeps its text, with a note.
+ */
 async function summarize(client: NotesClient, cfg: Config, raw: string): Promise<string> {
   const stream = client.beta.messages.stream({
     model: cfg.anthropicModel,
@@ -54,12 +58,17 @@ async function summarize(client: NotesClient, cfg: Config, raw: string): Promise
     fallbacks: 'default',
   });
   const message = await stream.finalMessage();
+  const stop = message.stop_reason;
+  if (stop === 'refusal') throw new Error('the model declined to summarize this transcript');
+  if (stop !== 'end_turn' && stop !== 'stop_sequence' && stop !== 'max_tokens') {
+    throw new Error(`the summary stopped early (${stop ?? 'no reason'})`);
+  }
   const text = message.content
     .map((b) => (b.type === 'text' ? b.text : ''))
     .join('')
     .trim();
   if (!text) throw new Error('the model returned no summary');
-  return text;
+  return stop === 'max_tokens' ? `${text}\n\n(summary cut off at the length limit)` : text;
 }
 
 function prompt(raw: string): string {

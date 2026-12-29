@@ -8,7 +8,7 @@ import type { Utterance } from '../src/main/transcript';
 
 const SUMMARY = ['## Summary', 'Discussed the Q1 launch.', '', '## Decisions', '- Ship on Monday', '', '## Action items', '- Dana: send the deck'].join('\n');
 
-function fakeClient(opts: { reply?: string; fail?: unknown } = {}) {
+function fakeClient(opts: { reply?: string; fail?: unknown; stop?: string } = {}) {
   const requests: any[] = [];
   const client = {
     beta: {
@@ -18,7 +18,7 @@ function fakeClient(opts: { reply?: string; fail?: unknown } = {}) {
           return {
             async finalMessage() {
               if (opts.fail) throw opts.fail;
-              return { content: [{ type: 'text', text: opts.reply ?? SUMMARY }], stop_reason: 'end_turn' };
+              return { content: [{ type: 'text', text: opts.reply ?? SUMMARY }], stop_reason: opts.stop ?? 'end_turn' };
             },
           };
         },
@@ -113,6 +113,25 @@ describe('writeNotes', () => {
     const text = readFileSync(file, 'utf8');
     expect(text).toContain('AI summary failed: ');
     expect(text).toContain('You: Agreed, I will send the deck.');
+  });
+
+  test('a refusal with text is not written as the summary', async () => {
+    const { client } = fakeClient({ reply: 'I cannot help with that request.', stop: 'refusal' });
+    const file = await writeNotes(dir(), transcript, client, cfg);
+    const text = readFileSync(file, 'utf8');
+    expect(text).toContain('AI summary failed: ');
+    expect(text).not.toContain('I cannot help with that request.');
+    expect(text).toContain('You: Agreed, I will send the deck.');
+  });
+
+  test('a reply cut off at max_tokens keeps its text and says so', async () => {
+    const { client } = fakeClient({ stop: 'max_tokens' });
+    const file = await writeNotes(dir(), transcript, client, cfg);
+    const text = readFileSync(file, 'utf8');
+    expect(text).toContain('## Action items');
+    expect(text).toContain('Dana: send the deck');
+    expect(text).toMatch(/cut off at the length limit/);
+    expect(text).not.toContain('AI summary failed');
   });
 
   test('notes.md is written in the meeting folder', async () => {
