@@ -1,9 +1,9 @@
-import { config as loadEnv } from 'dotenv';
 import { app, BrowserWindow, desktopCapturer, ipcMain, screen, session } from 'electron';
 import path from 'node:path';
 import type { AudioChannel } from '../preload';
 import { loadConfig } from './config';
 import { createWavDump } from './debug-wav';
+import { getKeys } from './keys';
 import { createStt, wireStt } from './stt/provider';
 import { TranscriptStore } from './transcript';
 
@@ -82,8 +82,7 @@ function allowLoopbackCapture(): void {
  * stopping the provider belongs to the meeting lifecycle.
  */
 function setUpTranscription(): void {
-  loadEnv({ path: path.join(app.getAppPath(), '.env'), quiet: true });
-  const stt = createStt(loadConfig(), { openai: process.env.OPENAI_API_KEY });
+  const stt = createStt(loadConfig(), { openai: getKeys().openai });
   if (!stt) return console.warn('captions off: no OpenAI key');
   wireStt(stt, new TranscriptStore(), onAudioChunk);
 }
