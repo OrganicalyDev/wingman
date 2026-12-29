@@ -73,7 +73,7 @@ In the project root. Restart Wingman after editing it.
 ## Cost
 
 - Live captions: about $0.36 per hour of meeting (both audio streams). Muted time is free.
-- Each ask: roughly $0.03 to $0.15. Screenshots, session searches and web search push it up.
+- Each ask: roughly $0.03 to $0.15. Screenshots, session searches and web search push it up. Asks also get dearer through a long meeting, because the earlier conversation goes with each one: up to about 50,000 tokens, roughly $0.20 of input, sent again for every tool round. A late ask can cost well over $0.15.
 - Notes: one more Claude call per meeting that has a transcript.
 
 The figure in the panel footer is an estimate for the current run. It leaves out web search fees and the notes call. Check your Anthropic and OpenAI consoles for real spend and set spend limits there.
@@ -82,7 +82,7 @@ The figure in the panel footer is an estimate for the current run. It leaves out
 
 - Audio is captured only during a meeting. Mute stops both the microphone and system audio.
 - With an OpenAI key, meeting audio is sent to OpenAI for transcription. Without one, it goes nowhere.
-- An ask sends Anthropic your question, the recent transcript, the screenshot if you asked for one, and any session excerpts Claude searched for. Notes send the meeting transcript. With web search on, Claude also searches the web on your behalf.
+- An ask sends Anthropic your question, the recent transcript, the screenshot if you asked for one, and any session excerpts Claude searched for. Notes send the meeting transcript. With web search on, Claude also searches the web on your behalf. Later asks also send the earlier questions and answers (which can hold details from your sessions), the last lines of the transcript as they stood at each earlier ask, and the latest screenshot again, until you start a new meeting or quit. Ending a meeting does not clear them.
 - Session excerpts have secrets (API keys, tokens, passwords) redacted before they leave the machine. This is pattern matching and can miss unusual forms. Use `blockProjects` for anything that must never be sent.
 - Transcripts, questions and screenshots are **not** redacted.
 - Everything else stays on your machine. Apart from the OpenAI and Anthropic API calls, Wingman sends nothing: no accounts, no telemetry, no server. Meeting folders are plain unencrypted files.
@@ -97,6 +97,7 @@ These need a real person and have not been verified by the automated pass.
 
 - [ ] In a real Google Meet or Zoom call, share your screen and check from a second device or account that the overlay is invisible.
 - [ ] After adding an OpenAI key, live captions label You and Them correctly.
+- [ ] During a real call, Ctrl+Alt+Enter answers the last question asked aloud.
 - [ ] Mute during a call: the last sentence you said before muting still appears.
 - [ ] Press Alt-Tab and check by eye that Wingman is not listed.
 - [ ] Type into the ask box by hand.
