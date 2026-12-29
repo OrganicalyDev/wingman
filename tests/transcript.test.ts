@@ -119,6 +119,26 @@ test('finalized utterances append one JSONL line each; interims are not persiste
   expect(JSON.parse(lines[1])).toMatchObject({ speaker: 'you', text: 'second final', final: true });
 });
 
+test('a failed JSONL write does not throw and still updates memory and fires onChange', () => {
+  const badPath = join(dir, 'missing-subdir', 'transcript.jsonl'); // parent dir does not exist
+  const s = new TranscriptStore(badPath, now);
+  const errors: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => errors.push(args);
+  let calls = 0;
+  s.onChange(() => calls++);
+  try {
+    expect(() => s.finalizeUtterance('them', 'still kept')).not.toThrow();
+  } finally {
+    console.error = original;
+  }
+  expect(s.full().map((u) => u.text)).toEqual(['still kept']);
+  expect(calls).toBe(1);
+  expect(errors).toHaveLength(1);
+  // The log must not contain transcript text.
+  expect(JSON.stringify(errors)).not.toContain('still kept');
+});
+
 test('onChange fires on every mutation', () => {
   const s = new TranscriptStore(undefined, now);
   let calls = 0;

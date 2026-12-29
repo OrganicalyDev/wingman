@@ -51,7 +51,13 @@ export class TranscriptStore {
       this.items.push(utt);
     }
     if (this.persistPath) {
-      appendFileSync(this.persistPath, JSON.stringify(utt) + '\n', 'utf8');
+      try {
+        appendFileSync(this.persistPath, JSON.stringify(utt) + '\n', 'utf8');
+      } catch (err) {
+        // Keep the in-memory transcript and listeners working; log the error only, never the text.
+        const e = err as NodeJS.ErrnoException;
+        console.error(`transcript: JSONL append failed (${e.code ?? 'unknown'}): ${e.message ?? ''}`);
+      }
     }
     this.emit();
   }
