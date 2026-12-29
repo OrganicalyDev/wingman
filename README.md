@@ -34,7 +34,7 @@ The keys must have API credit. An API key from platform.openai.com is billed sep
 1. Press **Start** (or Ctrl+Alt+R) when the call begins. Audio is captured only from now until you end the meeting.
 2. Ask for help with Ctrl+Alt+Enter, or type a question. Typing works without a meeting too.
 3. With captions on, Wingman also answers by itself: when the other side asks a question, the answer appears, written to be said out loud. Turn **Auto-answer** off in Settings if you'd rather ask by hand.
-4. Press **End** (or Ctrl+Alt+R). Notes are written to `meetings/<date>-<time>/notes.md`, next to `transcript.jsonl` — and the **Notes** tab shows every past meeting right in the overlay.
+4. Press **End** (or Ctrl+Alt+R). Notes are written to `meetings/<date>-<time>/notes.md`, next to `transcript.jsonl` — and the **Notes** tab shows every past meeting right in the overlay. Deleting one there (✕, then Sure?) moves its folder to the Recycle Bin, so a slip is recoverable.
 
 Drag the bar (or the tab row) anywhere that isn't a button to move the overlay; Ctrl+Alt+arrows nudge it too.
 

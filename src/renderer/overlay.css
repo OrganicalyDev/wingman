@@ -248,15 +248,33 @@ footer {
   font-weight: 600;
 }
 
-.meeting-item {
+.meeting-row {
   display: flex;
-  width: 100%;
+  align-items: stretch;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+
+.meeting-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 0 0 6px;
+  margin: 0;
   padding: 8px 12px;
   text-align: left;
+}
+
+.meeting-del {
+  flex: none;
+  margin: 0;
+}
+
+.meeting-del.armed,
+#notes-delete.armed {
+  background: rgba(239, 68, 68, 0.55);
 }
 
 .meeting-item .badge {

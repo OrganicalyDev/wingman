@@ -32,7 +32,7 @@ const CHANNELS = [
 ] as const;
 
 /** Request/response channels (ipcRenderer.invoke). */
-const INVOKE_CHANNELS = ['meetings-list', 'meeting-notes'] as const;
+const INVOKE_CHANNELS = ['meetings-list', 'meeting-notes', 'meeting-delete'] as const;
 
 export type Channel = (typeof CHANNELS)[number];
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number];
@@ -46,6 +46,8 @@ export interface MeetingEntry {
 export interface InvokeResults {
   'meetings-list': { meetings: MeetingEntry[] };
   'meeting-notes': { markdown: string } | { error: string };
+  /** The folder goes to the Recycle Bin, never straight to deletion. */
+  'meeting-delete': { ok: true } | { error: string };
 }
 
 export interface StateEvent {

@@ -1,6 +1,6 @@
 {
   "name": "wingman",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "On-screen meeting assistant overlay, excluded from screen capture",
   "main": "dist/main/main.js",

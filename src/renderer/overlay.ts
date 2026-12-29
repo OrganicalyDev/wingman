@@ -129,9 +129,44 @@ const emptyLine = (text: string): HTMLElement => {
   return p;
 };
 
+const DELETE_CONFIRM_MS = 3000;
+
+/** First click arms the button ("Sure?"), a second within a few seconds acts. */
+function armable(button: HTMLElement, label: string, action: () => void): void {
+  let armed: ReturnType<typeof setTimeout> | undefined;
+  const disarm = () => {
+    clearTimeout(armed);
+    armed = undefined;
+    button.textContent = label;
+    button.classList.remove('armed');
+  };
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (armed) {
+      disarm();
+      return action();
+    }
+    button.textContent = 'Sure?';
+    button.classList.add('armed');
+    armed = setTimeout(disarm, DELETE_CONFIRM_MS);
+  });
+}
+
+async function deleteMeeting(name: string): Promise<void> {
+  let result: { ok: true } | { error: string };
+  try {
+    result = await wingman.invoke('meeting-delete', name);
+  } catch {
+    result = { error: 'Could not delete this meeting.' };
+  }
+  if ('error' in result) banner({ kind: 'error', text: result.error });
+  await showMeetingList();
+}
+
 async function showMeetingList(): Promise<void> {
   openMeeting = null;
   $('notes-back').hidden = true;
+  $('notes-delete').hidden = true;
   $('notes-title').textContent = 'Meetings';
   const view = $('notes-view');
   let meetings: MeetingEntry[];
@@ -146,6 +181,8 @@ async function showMeetingList(): Promise<void> {
   }
   view.replaceChildren(
     ...meetings.map(({ name, hasNotes }) => {
+      const row = document.createElement('div');
+      row.className = 'meeting-row';
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'meeting-item';
@@ -156,7 +193,14 @@ async function showMeetingList(): Promise<void> {
       badge.textContent = hasNotes ? 'notes' : 'transcript only';
       item.append(when, badge);
       item.addEventListener('click', () => void showMeeting(name));
-      return item;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'meeting-del';
+      del.textContent = '✕';
+      del.setAttribute('aria-label', `delete ${name}`);
+      armable(del, '✕', () => void deleteMeeting(name));
+      row.append(item, del);
+      return row;
     }),
   );
   view.scrollTop = 0;
@@ -165,6 +209,7 @@ async function showMeetingList(): Promise<void> {
 async function showMeeting(name: string): Promise<void> {
   openMeeting = name;
   $('notes-back').hidden = false;
+  $('notes-delete').hidden = false;
   $('notes-title').textContent = formatMeetingName(name);
   const view = $('notes-view');
   view.replaceChildren(emptyLine('Loading…'));
@@ -182,6 +227,9 @@ async function showMeeting(name: string): Promise<void> {
 
 click('notes-back', () => void showMeetingList());
 click('notes-folder', () => wingman.send('open-notes', openMeeting ?? undefined));
+armable($('notes-delete'), 'Delete', () => {
+  if (openMeeting) void deleteMeeting(openMeeting);
+});
 
 // Hiding asks for a second click: a hidden overlay gives no sign that it is still there.
 let hideArmed: ReturnType<typeof setTimeout> | undefined;

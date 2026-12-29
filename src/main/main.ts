@@ -337,6 +337,19 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
     const markdown = readMeetingNotes(notesRoot, name);
     return markdown === null ? { error: 'This meeting could not be read.' } : { markdown };
   });
+  ipcMain.handle('meeting-delete', async (_event, name: unknown) => {
+    const dir = meetingDir(notesRoot, name);
+    if (!dir) return { error: 'No such meeting.' };
+    // A meeting still being recorded, or whose notes are being written, keeps its folder.
+    if (meeting.dir === dir && meeting.busy) return { error: 'This meeting is still in use. End it first.' };
+    try {
+      await shell.trashItem(dir);
+      return { ok: true };
+    } catch (error) {
+      console.error('could not delete the meeting:', (error as Error).message);
+      return { error: 'Could not move the meeting to the Recycle Bin.' };
+    }
+  });
   ipcMain.on('open-notes', (_event, name: unknown) => {
     const folder = meetingDir(notesRoot, name) ?? meeting.dir ?? notesRoot;
     mkdirSync(folder, { recursive: true });
