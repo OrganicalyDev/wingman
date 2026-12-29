@@ -159,7 +159,8 @@ on('answer-start', ({ mode, question }) => {
   answer = '';
   $('question').textContent = mode === 'typed' ? question : 'Help with the call';
   $('answer').innerHTML = '<p class="empty">Thinking…</p>';
-  $<HTMLButtonElement>('help-now').disabled = true;
+  // Styled, not disabled: a disabled submit button also blocks Enter, and main's refusal would never show.
+  $('help-now').classList.add('busy');
   if (mode === 'typed' && input.value.trim() === question) input.value = '';
   show('answer');
 });
@@ -168,7 +169,7 @@ on('answer-delta', ({ delta }) => {
   render ??= setTimeout(renderAnswer, 60);
 });
 on('answer-done', () => {
-  $<HTMLButtonElement>('help-now').disabled = false;
+  $('help-now').classList.remove('busy');
   if (answer) renderAnswer();
   else $('answer').innerHTML = '<p class="empty">No answer.</p>';
 });

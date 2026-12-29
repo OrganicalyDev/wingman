@@ -82,7 +82,7 @@ button:hover {
   background: rgba(255, 255, 255, 0.2);
 }
 
-button:disabled {
+button.busy {
   opacity: 0.45;
 }
 
