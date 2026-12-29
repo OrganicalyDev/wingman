@@ -16,6 +16,7 @@ const CHANNELS = [
   'answer-done',
   'cost',
   'banner',
+  'focus-ask',
   // renderer -> main
   'ui-ready',
   'set-height',
@@ -69,6 +70,7 @@ export interface MainEvents {
   'answer-done': undefined;
   cost: { usd: number };
   banner: BannerEvent;
+  'focus-ask': undefined;
 }
 export type Emit = <K extends keyof MainEvents>(
   channel: K,

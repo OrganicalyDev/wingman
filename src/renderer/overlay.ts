@@ -6,7 +6,7 @@ import { renderMarkdown } from './markdown';
 const BAR_HEIGHT = 56;
 const PANEL_HEIGHT = 420;
 const BANNER_HEIGHT = 36;
-const MAX_BANNERS = 2;
+const MAX_BANNERS = 3;
 const INFO_MS = 6000;
 const HIDE_CONFIRM_MS = 3000;
 
@@ -83,8 +83,13 @@ on('banner', banner);
 
 let clock: ReturnType<typeof setInterval> | undefined;
 
+let wasRecording = false;
+
 on('state', ({ recording, muted, elapsedSec }) => {
   clearInterval(clock);
+  // A new meeting starts with an empty transcript; its line ids begin again at 0.
+  if (recording && !wasRecording) clearTranscript();
+  wasRecording = recording;
   $('dot').className = `dot ${muted ? 'muted' : recording ? 'recording' : ''}`;
   $('meeting').textContent = recording ? 'End' : 'Start';
   $('mute').hidden = !recording;
@@ -104,7 +109,7 @@ click('mute', () => wingman.send('mute-toggle'));
 click('notes', () => wingman.send('open-notes'));
 click('quit', () => wingman.send('quit'));
 
-// Hiding asks for a second click: there is no hotkey to bring the overlay back yet.
+// Hiding asks for a second click: a hidden overlay gives no sign that it is still there.
 let hideArmed: ReturnType<typeof setTimeout> | undefined;
 const disarmHide = () => {
   clearTimeout(hideArmed);
@@ -125,6 +130,15 @@ click('hide', () => {
 // --- transcript ---
 
 const lines = new Map<number, HTMLElement>();
+
+function clearTranscript(): void {
+  lines.clear();
+  const empty = document.createElement('p');
+  empty.className = 'empty';
+  empty.textContent = 'Nothing transcribed yet.';
+  $('transcript').replaceChildren(empty);
+  $('caption').textContent = 'Wingman';
+}
 
 on('caption', ({ ch, text, id, final }) => {
   const line = `${ch === 'you' ? 'You' : 'Them'}: ${text}`;
@@ -180,10 +194,12 @@ $('ask-form').addEventListener('submit', (event) => {
   const question = input.value.trim();
   wingman.send('ask', question ? { mode: 'typed', question } : { mode: 'transcript' });
 });
-click('ask', () => {
+const focusAsk = () => {
   show('answer');
   input.focus();
-});
+};
+click('ask', focusAsk);
+on('focus-ask', focusAsk);
 
 // --- settings and cost ---
 

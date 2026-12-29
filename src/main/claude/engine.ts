@@ -21,7 +21,7 @@ export interface EngineDeps {
   cfg: Config;
   keys: Keys;
   index: SessionIndex;
-  transcript: TranscriptStore;
+  transcript: Pick<TranscriptStore, 'window'>;
   /** Tests inject a fake. */
   client?: Pick<Anthropic, 'beta'>;
 }

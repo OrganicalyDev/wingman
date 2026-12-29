@@ -1,4 +1,5 @@
-// Converts mono float32 audio to PCM16 and posts it in fixed-size buffers.
+// Converts mono float32 audio to PCM16 and posts it in fixed-size buffers. A 'flush'
+// message posts what is left over, then null.
 const CHUNK_SAMPLES = 4096;
 
 class PcmWorklet extends AudioWorkletProcessor {
@@ -6,6 +7,14 @@ class PcmWorklet extends AudioWorkletProcessor {
     super();
     this.chunk = new Int16Array(CHUNK_SAMPLES);
     this.filled = 0;
+    this.port.onmessage = () => {
+      if (this.filled > 0) {
+        const rest = this.chunk.buffer.slice(0, this.filled * 2);
+        this.port.postMessage(rest, [rest]);
+        this.filled = 0;
+      }
+      this.port.postMessage(null);
+    };
   }
 
   process(inputs) {

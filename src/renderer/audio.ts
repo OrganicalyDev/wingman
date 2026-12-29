@@ -3,6 +3,8 @@
 import type { AudioChannel } from '../preload';
 
 const SAMPLE_RATE = 16000;
+/** How long a stop waits for the worklet's last partial buffer. */
+const FLUSH_TIMEOUT_MS = 200;
 
 type Stop = () => void;
 
@@ -15,15 +17,28 @@ export async function startCapture(): Promise<void> {
   session = current;
 
   const open = async (channel: AudioChannel, getStream: () => Promise<MediaStream>) => {
-    const stop = await getStream()
-      .then((stream) => pipe(channel, stream))
-      .catch((error: unknown) => {
-        const source = channel === 'them' ? 'system audio' : 'microphone';
-        throw new Error(`${source}: ${error instanceof Error ? error.message : String(error)}`);
-      });
-    // stopCapture() may have run while the stream was still opening.
-    if (session === current) current.stops.push(stop);
-    else stop();
+    const source = channel === 'them' ? 'system audio' : 'microphone';
+    try {
+      const stream = await getStream();
+      const stopTracks = () => stream.getTracks().forEach((track) => track.stop());
+      // stopCapture() may have run while the stream was still opening.
+      if (session !== current) return stopTracks();
+      // Registered before the worklet loads, so a stop meanwhile releases the device.
+      current.stops.push(stopTracks);
+      // `ended` means the device went away; stopping a track ourselves does not fire it.
+      stream.getAudioTracks().forEach((track) =>
+        track.addEventListener('ended', () => {
+          window.wingman.send('capture-error', `${source} disconnected. Mute and unmute to reconnect it.`);
+        }),
+      );
+      const stop = await pipe(channel, stream);
+      if (session === current) current.stops.push(stop);
+      else stop();
+    } catch (error) {
+      // A failure after a stop is of no interest to anyone.
+      if (session !== current) return;
+      throw new Error(`${source}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   // One source failing (e.g. no microphone) must not take down the other.
@@ -31,11 +46,12 @@ export async function startCapture(): Promise<void> {
     open('them', getSystemAudio),
     open('you', () => navigator.mediaDevices.getUserMedia({ audio: true })),
   ]);
-  const failure = results.find((result) => result.status === 'rejected');
-  if (!failure) return;
-  // With nothing running, let the next startCapture() try again.
-  if (session === current && current.stops.length === 0) session = null;
-  throw failure.reason;
+  const failures = results.filter((result) => result.status === 'rejected');
+  if (failures.length === 0) return;
+  // With nothing running, let the next startCapture() try again. Otherwise the
+  // failed source is retried by the stop and start of a mute or a new meeting.
+  if (session === current && failures.length === results.length) stopCapture();
+  throw new Error(failures.map((failure) => (failure.reason as Error).message).join('; '));
 }
 
 export function stopCapture(): void {
@@ -71,16 +87,24 @@ async function pipe(channel: AudioChannel, stream: MediaStream): Promise<Stop> {
       channelCount: 1,
       channelCountMode: 'explicit',
     });
-    node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-      window.wingman.sendAudio(channel, event.data);
+    const running = context;
+    let flushTimeout: ReturnType<typeof setTimeout> | undefined;
+    const close = () => {
+      clearTimeout(flushTimeout);
+      node.port.onmessage = null;
+      if (running.state !== 'closed') void running.close();
+    };
+    // null follows the flushed buffer, after a stop.
+    node.port.onmessage = (event: MessageEvent<ArrayBuffer | null>) => {
+      if (event.data) window.wingman.sendAudio(channel, event.data);
+      else close();
     };
     context.createMediaStreamSource(stream).connect(node);
-    const running = context;
     return () => {
-      // Drops chunks already queued, so nothing is sent after a stop.
-      node.port.onmessage = null;
+      // The device is released at once; what it had already captured is still sent.
       stopTracks();
-      void running.close();
+      node.port.postMessage('flush');
+      flushTimeout = setTimeout(close, FLUSH_TIMEOUT_MS);
     };
   } catch (error) {
     stopTracks();

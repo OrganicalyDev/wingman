@@ -1,22 +1,33 @@
-import { app, BrowserWindow, desktopCapturer, ipcMain, screen, session } from 'electron';
+import Anthropic from '@anthropic-ai/sdk';
+import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } from 'electron';
+import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { AudioChannel, Emit, KeysUpdate } from '../preload';
 import { AnswerEngine, type AskRequest } from './claude/engine';
-import { loadConfig, saveWebSearch, type Config } from './config';
+import { loadConfig, mergeConfig, saveWebSearch, type Config } from './config';
 import { CostMeter } from './cost';
 import { createWavDump } from './debug-wav';
+import { registerHotkeys } from './hotkeys';
 import { getKeys, setKeys, storedKeysUnreadable } from './keys';
+import { Meeting } from './meeting';
+import { writeNotes } from './notes';
 import { SessionIndex } from './sessions/indexer';
-import { createStt, wireStt } from './stt/provider';
-import { TranscriptStore } from './transcript';
-import { AskRunner, createCaptionFeed, createCostReporter, maskKey } from './ui-bridge';
+import { createStt } from './stt/provider';
+import { AskRunner, createCostReporter, maskKey } from './ui-bridge';
 
 const WIDTH = 720;
 const HEIGHT = 56;
 const MAX_HEIGHT = 420;
 const INDEX_REFRESH_MS = 10 * 60_000;
 const TOP_MARGIN = 12;
+const NUDGE_PX = 24;
+/** Longest edge of a screenshot sent to Claude; keeps the PNG under the API's size limit. */
+const SCREENSHOT_EDGE = 1920;
+/** A quit waits this long at most for meeting notes. */
+const QUIT_WAIT_MS = 120_000;
+/** STT cost is added up continuously but reported once per this much audio. */
+const COST_REPORT_SECONDS = 10;
 
 export function createOverlay(): BrowserWindow {
   const { workArea } = screen.getPrimaryDisplay();
@@ -94,16 +105,33 @@ function allowLoopbackCapture(): void {
 }
 
 /**
- * Routes captured audio into a transcript. No socket is opened here: starting and
- * stopping the provider belongs to the meeting lifecycle.
+ * Shows the overlay without taking focus from the call. Hiding drops Windows'
+ * capture exclusion, so it is set again on both sides of every show.
  */
-function setUpTranscription(cfg: Config, transcript: TranscriptStore): void {
-  const stt = createStt(cfg, { openai: getKeys().openai });
-  if (stt) wireStt(stt, transcript, onAudioChunk);
+function reveal(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  win.setContentProtection(true);
+  win.showInactive();
+  win.setContentProtection(true);
 }
 
-/** Connects the overlay's commands to the answer engine, transcript, keys and cost meter. */
-function connectOverlay(win: BrowserWindow, cfg: Config, transcript: TranscriptStore): void {
+/** The primary display as a PNG. The overlay is excluded from it like from any capture. */
+async function screenshot(): Promise<Buffer> {
+  const display = screen.getPrimaryDisplay();
+  const { width, height } = display.size;
+  const longest = Math.max(width, height);
+  const scale = Math.min(display.scaleFactor, SCREENSHOT_EDGE / longest);
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: Math.round(width * scale), height: Math.round(height * scale) },
+  });
+  const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[0];
+  if (!source || source.thumbnail.isEmpty()) throw new Error('no screen source');
+  return source.thumbnail.toPNG();
+}
+
+/** Connects the overlay and the hotkeys to the meeting, answer engine, keys and cost meter. */
+function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string[]): void {
   const emit: Emit = (channel, ...payload) => {
     if (!win.isDestroyed()) win.webContents.send(channel, ...payload);
   };
@@ -114,14 +142,119 @@ function connectOverlay(win: BrowserWindow, cfg: Config, transcript: TranscriptS
 
   const meter = new CostMeter();
   const reportCost = createCostReporter(meter, cfg.monthlyBudgetWarnUsd, emit);
+  let unreportedSeconds = 0;
   const asks = new AskRunner({
     emit,
     ready: refresh(),
-    createEngine: () => new AnswerEngine({ cfg, keys: getKeys(), index, transcript }),
+    createEngine: () =>
+      new AnswerEngine({
+        cfg,
+        keys: getKeys(),
+        index,
+        // Looked up on every ask: each meeting brings its own store.
+        transcript: { window: (minutes, maxChars) => meeting.transcript.window(minutes, maxChars) },
+      }),
     onUsage: (inputTokens, outputTokens) => {
       meter.addClaude(inputTokens, outputTokens, cfg.anthropicModel);
       reportCost();
     },
+  });
+
+  const notesRoot = path.resolve(app.getAppPath(), cfg.notesDir);
+  const meeting = new Meeting({
+    cfg,
+    notesRoot,
+    emit,
+    createStt: () => createStt(cfg, { openai: getKeys().openai }),
+    subscribeAudio: onAudioChunk,
+    capture: { start: () => emit('capture-start'), stop: () => emit('capture-stop') },
+    resetConversation: () => asks.reset(),
+    createClient: () => {
+      const { anthropic: apiKey } = getKeys();
+      return new Anthropic(apiKey ? { apiKey } : {});
+    },
+    writeNotes,
+    onSttAudio: (seconds) => {
+      meter.addStt(seconds);
+      unreportedSeconds += seconds;
+      if (unreportedSeconds < COST_REPORT_SECONDS) return;
+      unreportedSeconds = 0;
+      reportCost();
+    },
+  });
+
+  const ask = (request: AskRequest) => {
+    reveal(win); // an answer nobody can see is no use
+    void asks.ask(request);
+  };
+
+  const askWithScreen = async () => {
+    try {
+      ask({ mode: 'transcript', screenshotPng: await screenshot() });
+    } catch (error) {
+      console.error('screenshot failed:', (error as Error).message);
+      emit('banner', { kind: 'error', text: 'The screen could not be captured.' });
+    }
+  };
+
+  const focusAsk = () => {
+    reveal(win);
+    win.focus();
+    win.webContents.focus();
+    emit('focus-ask');
+  };
+
+  const nudge = (dx: number, dy: number) => {
+    const { x, y, width, height } = win.getBounds();
+    win.setPosition(x + dx, y + dy);
+    // Windows with display scaling can resize a window that is only moved.
+    win.setBounds({ x: x + dx, y: y + dy, width, height });
+  };
+
+  registerHotkeys(
+    cfg,
+    {
+      ask: () => ask({ mode: 'transcript' }),
+      askWithScreen: () => void askWithScreen(),
+      type: focusAsk,
+      hide: () => (win.isVisible() ? win.hide() : reveal(win)),
+      mute: () => meeting.toggleMute(),
+      meeting: () => meeting.toggle(),
+      quit: () => app.quit(),
+      moveUp: () => nudge(0, -NUDGE_PX),
+      moveDown: () => nudge(0, NUDGE_PX),
+      moveLeft: () => nudge(-NUDGE_PX, 0),
+      moveRight: () => nudge(NUDGE_PX, 0),
+    },
+    (text) => {
+      console.warn(text);
+      startupWarnings.push(text);
+    },
+  );
+  app.on('will-quit', () => globalShortcut.unregisterAll());
+
+  // A quit first ends the meeting, so its notes are written. A second quit leaves at once.
+  let quitNow = false;
+  let quitting = false;
+  app.on('before-quit', (event) => {
+    if (quitNow || !meeting.busy) return;
+    event.preventDefault();
+    const leave = () => {
+      quitNow = true;
+      app.quit();
+    };
+    if (quitting) return leave();
+    quitting = true;
+    reveal(win);
+    emit('banner', { kind: 'info', text: 'Saving meeting notes, then quitting. Quit again to leave now.' });
+    void meeting.shutdown().then(leave);
+    setTimeout(leave, QUIT_WAIT_MS);
+  });
+  // Alt+F4 must not destroy the window while the meeting still needs it.
+  win.on('close', (event) => {
+    if (quitNow || !meeting.busy) return;
+    event.preventDefault();
+    app.quit();
   });
 
   const sendSettings = () => {
@@ -132,23 +265,19 @@ function connectOverlay(win: BrowserWindow, cfg: Config, transcript: TranscriptS
       fromEnv: { anthropic: !!process.env.ANTHROPIC_API_KEY, openai: !!process.env.OPENAI_API_KEY },
       webSearch: cfg.webSearch,
     });
-    emit('state', { recording: false, muted: false, elapsedSec: 0, captions: !!keys.openai });
   };
-
-  let captions = createCaptionFeed(emit);
-  transcript.onChange(() => captions(transcript.full()));
 
   ipcMain.on('ui-ready', () => {
     sendSettings();
     emit('cost', { usd: meter.totalUsd() });
-    captions = createCaptionFeed(emit); // a reloaded page has nothing yet
-    captions(transcript.full());
-    if (storedKeysUnreadable()) {
-      emit('banner', { kind: 'warn', text: 'Saved keys could not be read. Enter them again in Settings.' });
-    }
+    meeting.resync();
     if (!getKeys().openai) {
       emit('banner', { kind: 'warn', text: 'captions off: no OpenAI key (add one in Settings)' });
     }
+    if (storedKeysUnreadable()) {
+      emit('banner', { kind: 'warn', text: 'Saved keys could not be read. Enter them again in Settings.' });
+    }
+    for (const text of startupWarnings) emit('banner', { kind: 'warn', text });
   });
 
   ipcMain.on('ask', (_event, request: { mode?: unknown; question?: unknown } | undefined) => {
@@ -190,13 +319,18 @@ function connectOverlay(win: BrowserWindow, cfg: Config, transcript: TranscriptS
     sendSettings();
   });
 
-  // Task 8 replaces these three with the meeting lifecycle.
-  for (const channel of ['meeting-toggle', 'mute-toggle', 'open-notes']) {
-    ipcMain.on(channel, () => emit('banner', { kind: 'info', text: 'meeting lifecycle lands in the next build' }));
-  }
+  ipcMain.on('meeting-toggle', () => meeting.toggle());
+  ipcMain.on('mute-toggle', () => meeting.toggleMute());
+  ipcMain.on('open-notes', () => {
+    const folder = meeting.dir ?? notesRoot;
+    mkdirSync(folder, { recursive: true });
+    void shell.openPath(folder).then((error) => {
+      if (error) emit('banner', { kind: 'error', text: 'The notes folder could not be opened.' });
+    });
+  });
 
   ipcMain.on('capture-error', (_event, reason: unknown) => {
-    const text = `captions off: ${String(reason).slice(0, 200)}`;
+    const text = `audio capture problem: ${String(reason).slice(0, 200)}`;
     console.warn(text);
     emit('banner', { kind: 'error', text });
   });
@@ -212,10 +346,7 @@ function connectOverlay(win: BrowserWindow, cfg: Config, transcript: TranscriptS
   ipcMain.on('quit', () => app.quit());
 
   // Starting the app again is how a hidden overlay comes back.
-  app.on('second-instance', () => {
-    win.setContentProtection(true);
-    win.show();
-  });
+  app.on('second-instance', () => reveal(win));
 }
 
 void app.whenReady().then(() => {
@@ -223,10 +354,17 @@ void app.whenReady().then(() => {
   if (!app.requestSingleInstanceLock()) return app.quit();
   if (process.argv.includes('--debug-audio')) onAudioChunk(createWavDump(app.getAppPath()));
   allowLoopbackCapture();
-  const cfg = loadConfig();
-  const transcript = new TranscriptStore();
-  setUpTranscription(cfg, transcript);
-  connectOverlay(createOverlay(), cfg, transcript);
+  // A broken config.json must not stop the overlay from appearing: it is how the user finds out.
+  const warnings: string[] = [];
+  let cfg: Config;
+  try {
+    cfg = loadConfig();
+  } catch (error) {
+    console.error('could not read config.json:', (error as Error).message);
+    cfg = mergeConfig({});
+    warnings.push('config.json could not be read, so default settings are in use.');
+  }
+  connectOverlay(createOverlay(), cfg, warnings);
 });
 
 app.on('window-all-closed', () => app.quit());

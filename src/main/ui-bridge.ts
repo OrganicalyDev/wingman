@@ -6,7 +6,7 @@ import type { Utterance } from './transcript';
 
 export interface AskRunnerDeps {
   /** Called on the first ask, and again on the first one after invalidate(). */
-  createEngine(): { ask(req: AskRequest): AsyncIterable<EngineEvent> };
+  createEngine(): { ask(req: AskRequest): AsyncIterable<EngineEvent>; reset?(): void };
   emit: Emit;
   onUsage(inputTokens: number, outputTokens: number): void;
   /** Asks wait for this (the first session scan). */
@@ -23,6 +23,11 @@ export class AskRunner {
   /** The engine reads keys when built, so call this after they change. */
   invalidate(): void {
     this.engine = undefined;
+  }
+
+  /** Starts a new meeting's conversation. */
+  reset(): void {
+    this.engine?.reset?.();
   }
 
   async ask(req: AskRequest): Promise<void> {
