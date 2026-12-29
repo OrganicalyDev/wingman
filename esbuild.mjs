@@ -18,5 +18,5 @@ await Promise.all([
 
 await mkdir('dist/renderer', { recursive: true });
 await Promise.all(
-  ['index.html', 'overlay.css'].map((file) => copyFile(`src/renderer/${file}`, `dist/renderer/${file}`)),
+  ['index.html', 'overlay.css', 'pcm-worklet.js'].map((file) => copyFile(`src/renderer/${file}`, `dist/renderer/${file}`)),
 );

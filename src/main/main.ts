@@ -1,5 +1,7 @@
-import { app, BrowserWindow, screen } from 'electron';
+import { app, BrowserWindow, desktopCapturer, ipcMain, screen, session } from 'electron';
 import path from 'node:path';
+import type { AudioChannel } from '../preload';
+import { createWavDump } from './debug-wav';
 
 const WIDTH = 720;
 const HEIGHT = 56;
@@ -35,7 +37,39 @@ export function createOverlay(): BrowserWindow {
   return win;
 }
 
+type AudioChunkListener = (channel: AudioChannel, pcm: ArrayBuffer) => void;
+
+const audioListeners = new Set<AudioChunkListener>();
+
+/** Subscribes to captured 16 kHz mono PCM16. Returns the unsubscribe function. */
+export function onAudioChunk(listener: AudioChunkListener): () => void {
+  audioListeners.add(listener);
+  return () => {
+    audioListeners.delete(listener);
+  };
+}
+
+ipcMain.on('audio-chunk', (_event, { channel, pcm }: { channel: AudioChannel; pcm: ArrayBuffer }) => {
+  audioListeners.forEach((listener) => listener(channel, pcm));
+});
+
+/** Answers the renderer's getDisplayMedia with system audio (Windows loopback). */
+function allowLoopbackCapture(): void {
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    // A video source is mandatory; the renderer discards its track immediately.
+    void desktopCapturer
+      .getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+      .then(([screenSource]) => callback({ video: screenSource, audio: 'loopback' }))
+      .catch((error: unknown) => {
+        console.error('system audio capture failed:', error);
+        callback(null);
+      });
+  });
+}
+
 void app.whenReady().then(() => {
+  if (process.argv.includes('--debug-audio')) onAudioChunk(createWavDump(app.getAppPath()));
+  allowLoopbackCapture();
   createOverlay();
 });
 
