@@ -99,6 +99,11 @@ The figure in the panel footer is an estimate for the current run. It leaves out
 
 You are responsible for following the recording and consent rules that apply to your calls. Many places require you to tell the other participants, or get their agreement, before a call is transcribed.
 
+## Troubleshooting
+
+- While Claude works, the answer page says what it is doing ("Searching the web…", "Searching your Claude Code sessions…", "Reading what it found…"). If an answer sends nothing for a whole minute it is cut off with a message — ask again.
+- The packaged app writes a log to `%APPDATA%\Wingman\wingman.log` (rotated at 1 MB). When something dies quietly, look there.
+
 ## First-run checklist (human)
 
 These need a real person and have not been verified by the automated pass.

@@ -248,6 +248,20 @@ footer {
   font-weight: 600;
 }
 
+.working {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-style: italic;
+  opacity: 0.6;
+  animation: working-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes working-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
 .cue-card {
   flex: none;
   max-height: 42%;

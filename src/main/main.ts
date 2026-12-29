@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } from 'electron';
-import { mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { inspect } from 'node:util';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { AudioChannel, Emit, KeysUpdate } from '../preload';
@@ -405,9 +406,48 @@ function connectOverlay(win: BrowserWindow, cfg: Config, startupWarnings: string
   app.on('second-instance', () => reveal(win));
 }
 
+/**
+ * The packaged app has no terminal, so console output also goes to
+ * %APPDATA%\Wingman\wingman.log — the place to look when something dies quietly.
+ */
+function wireLogFile(): void {
+  if (!app.isPackaged) return;
+  const file = path.join(app.getPath('userData'), 'wingman.log');
+  try {
+    // One generation of rotation, so the log never grows without bound.
+    if (statSync(file).size > 1_000_000) {
+      rmSync(`${file}.old`, { force: true });
+      renameSync(file, `${file}.old`);
+    }
+  } catch {
+    // No log yet.
+  }
+  const line = (level: string, args: unknown[]) => {
+    try {
+      const text = args.map((a) => (typeof a === 'string' ? a : inspect(a, { depth: 3 }))).join(' ');
+      appendFileSync(file, `${new Date().toISOString()} [${level}] ${text}\n`);
+    } catch {
+      // Never let logging break the app.
+    }
+  };
+  for (const level of ['log', 'warn', 'error'] as const) {
+    const original = console[level].bind(console);
+    console[level] = (...args: unknown[]) => {
+      original(...args);
+      line(level, args);
+    };
+  }
+  process.on('uncaughtException', (error) => console.error('uncaught exception:', error.stack ?? error.message));
+  process.on('unhandledRejection', (reason) =>
+    console.error('unhandled rejection:', reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)),
+  );
+  console.log(`Wingman ${app.getVersion()} started`);
+}
+
 void app.whenReady().then(() => {
   // A second copy would sit unseen behind the first, so it only re-shows the first.
   if (!app.requestSingleInstanceLock()) return app.quit();
+  wireLogFile();
   if (process.argv.includes('--debug-audio')) onAudioChunk(createWavDump(app.getAppPath()));
   allowLoopbackCapture();
   // A broken config.json must not stop the overlay from appearing: it is how the user finds out.

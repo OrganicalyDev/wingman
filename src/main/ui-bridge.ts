@@ -48,8 +48,12 @@ export class AskRunner {
       const engine = (this.engine ??= this.deps.createEngine());
       for await (const event of engine.ask(req)) {
         if (event.type === 'text') emit('answer-delta', { delta: event.delta });
+        else if (event.type === 'status') emit('answer-status', { message: event.message });
         else if (event.type === 'usage') this.deps.onUsage(event.inputTokens, event.outputTokens);
-        else banner(event.message, 'error');
+        else if (event.type === 'error') {
+          console.error('ask error:', event.message);
+          banner(event.message, 'error');
+        }
       }
     } catch (error) {
       console.error('ask failed:', (error as Error).name);
@@ -98,10 +102,11 @@ export class CueRunner {
       for await (const event of engine.ask({ mode: 'cue' })) {
         if (event.type === 'text') emit('cue-delta', { delta: event.delta });
         else if (event.type === 'usage') this.deps.onUsage(event.inputTokens, event.outputTokens);
-        else {
+        else if (event.type === 'error') {
           failed = true;
           console.error('cue card failed:', event.message);
         }
+        // status events are for the Q&A pane; the cue card has its own "updating…" marker.
       }
     } catch (error) {
       // Proactive help must not nag: failures go to the log, the old card stays up.

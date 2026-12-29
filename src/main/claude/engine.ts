@@ -16,6 +16,8 @@ export interface AskRequest {
 export type EngineEvent =
   | { type: 'text'; delta: string }
   | { type: 'usage'; inputTokens: number; outputTokens: number }
+  /** What Claude is busy with between words, so the overlay never looks frozen. */
+  | { type: 'status'; message: string }
   | { type: 'error'; message: string };
 
 export interface EngineDeps {
@@ -25,6 +27,8 @@ export interface EngineDeps {
   transcript: Pick<TranscriptStore, 'window'>;
   /** Tests inject a fake. */
   client?: Pick<Anthropic, 'beta'>;
+  /** Abort a stream that has gone this long without any event. Tests shorten it. */
+  idleMs?: number;
 }
 
 type Message = Anthropic.Beta.BetaMessageParam;
@@ -40,6 +44,10 @@ interface Turn {
 const MAX_TOKENS = 4096;
 const MAX_TOOL_ROUNDS = 3;
 const MAX_PAUSES = 5;
+/** A whole request (connect, think, stream) may not take longer than this. */
+const REQUEST_TIMEOUT_MS = 180_000;
+/** A stream that sends nothing for this long is dead: abort instead of waiting out the SDK's 10 minutes. */
+const IDLE_MS = 60_000;
 const HISTORY_TOKENS = 50_000;
 const IMAGE_TOKENS = 1600; // flat estimate; base64 length says nothing about it
 const SNAPSHOT_CHARS = 1500;
@@ -73,10 +81,14 @@ export class AnswerEngine {
   async *ask(req: AskRequest): AsyncGenerator<EngineEvent> {
     const { cfg, index } = this.deps;
     const meeting = this.meeting;
+    let stalled = false;
     try {
       // With no explicit key the SDK finds credentials itself (environment or `ant` sign-in).
       const { anthropic: apiKey } = this.deps.keys;
-      const client = (this.client ??= new Anthropic(apiKey ? { apiKey } : {}));
+      const client = (this.client ??= new Anthropic({
+        ...(apiKey ? { apiKey } : {}),
+        timeout: REQUEST_TIMEOUT_MS,
+      }));
 
       const { sent, kept } = this.userContent(req);
       const messages: Message[] = [...this.history(), { role: 'user', content: sent }];
@@ -105,16 +117,38 @@ export class AnswerEngine {
           messages: [...messages],
         });
 
-        let newRound = true;
-        for await (const event of stream) {
-          if (event.type !== 'content_block_delta' || event.delta.type !== 'text_delta') continue;
-          const delta = (newRound && answer ? '\n\n' : '') + event.delta.text;
-          newRound = false;
-          answer += delta;
-          yield { type: 'text', delta };
-        }
+        // A stream can die quietly (network drop, server stall): abort it after a silent minute
+        // rather than leaving the overlay stuck on the last words for the SDK's 10-minute timeout.
+        let idle: ReturnType<typeof setTimeout> | undefined;
+        const kick = () => {
+          clearTimeout(idle);
+          idle = setTimeout(() => {
+            stalled = true;
+            stream.abort();
+          }, this.deps.idleMs ?? IDLE_MS);
+        };
 
-        const message = await stream.finalMessage();
+        let message: Anthropic.Beta.BetaMessage;
+        let newRound = true;
+        try {
+          kick();
+          for await (const event of stream) {
+            kick();
+            if (event.type === 'content_block_start') {
+              const block = event.content_block;
+              if (block.type === 'server_tool_use') yield { type: 'status', message: 'Searching the web…' };
+              else if (block.type === 'tool_use') yield { type: 'status', message: 'Searching your Claude Code sessions…' };
+            }
+            if (event.type !== 'content_block_delta' || event.delta.type !== 'text_delta') continue;
+            const delta = (newRound && answer ? '\n\n' : '') + event.delta.text;
+            newRound = false;
+            answer += delta;
+            yield { type: 'text', delta };
+          }
+          message = await stream.finalMessage();
+        } finally {
+          clearTimeout(idle);
+        }
         container = message.container?.id ?? container;
         const { usage } = message;
         yield {
@@ -136,6 +170,7 @@ export class AnswerEngine {
         toolRounds++;
         messages.push({ role: 'assistant', content });
         messages.push({ role: 'user', content: calls.map((c) => runTool(index, c)) });
+        yield { type: 'status', message: 'Reading what it found…' };
       }
 
       if (stop === 'refusal') {
@@ -151,7 +186,12 @@ export class AnswerEngine {
         yield { type: 'error', message: `The answer stopped early (${stop}).` };
       } else if (!answer) yield { type: 'error', message: 'Claude returned no answer. Try asking again.' };
     } catch (error) {
-      yield { type: 'error', message: describe(error) };
+      yield {
+        type: 'error',
+        message: stalled
+          ? 'The answer stalled: nothing arrived from Anthropic for a minute, so it was stopped. Ask again.'
+          : describe(error),
+      };
     }
   }
 

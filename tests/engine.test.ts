@@ -285,3 +285,50 @@ test('missing credentials are explained rather than quoted from the SDK', async 
     { type: 'error', message: 'No Anthropic credentials — add a key in Settings or run `ant auth login`' },
   ]);
 });
+
+test('a silent stream is aborted after the idle limit, with a plain message', async () => {
+  let aborted = false;
+  const client = {
+    beta: {
+      messages: {
+        stream: () => ({
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Found the session.' } };
+            // Then the stream goes quiet for ever, unless abort() breaks the wait.
+            await new Promise<never>((_resolve, reject) => {
+              abortReject = () => reject(new Error('Request was aborted.'));
+            });
+          },
+          abort() {
+            aborted = true;
+            abortReject?.();
+          },
+          async finalMessage() {
+            throw new Error('never reached');
+          },
+        }),
+      },
+    },
+  };
+  let abortReject: (() => void) | undefined;
+  const engine = new AnswerEngine({
+    cfg: mergeConfig({}),
+    keys: {},
+    index: { search: () => [] } as unknown as SessionIndex,
+    transcript: { window: () => '' } as unknown as TranscriptStore,
+    client: client as unknown as Pick<Anthropic, 'beta'>,
+    idleMs: 30,
+  });
+  const events = await run(engine);
+  expect(aborted).toBe(true);
+  expect(answer(events)).toBe('Found the session.');
+  expect(events.at(-1)).toMatchObject({ type: 'error', message: expect.stringMatching(/stalled/i) });
+});
+
+test('tool rounds surface as status events', async () => {
+  const { engine } = setup([call('a', 'plan'), say('done')]);
+  const events = await run(engine);
+  const statuses = events.filter((e) => e.type === 'status').map((e) => (e as { message: string }).message);
+  expect(statuses).toContain('Reading what it found…');
+  expect(answer(events)).toBe('done');
+});

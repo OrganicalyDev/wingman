@@ -13,6 +13,7 @@ const CHANNELS = [
   'caption',
   'answer-start',
   'answer-delta',
+  'answer-status',
   'answer-done',
   'cue-start',
   'cue-delta',
@@ -90,6 +91,8 @@ export interface MainEvents {
   caption: CaptionEvent;
   'answer-start': { mode: 'transcript' | 'typed' | 'cue'; question: string };
   'answer-delta': { delta: string };
+  /** What Claude is busy with (searching the web, reading sessions) between words. */
+  'answer-status': { message: string };
   'answer-done': undefined;
   'cue-start': undefined;
   'cue-delta': { delta: string };
