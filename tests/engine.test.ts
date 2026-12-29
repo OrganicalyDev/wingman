@@ -10,6 +10,7 @@ interface Turn {
   content?: any[];
   stop?: string;
   error?: unknown;
+  container?: string;
 }
 
 const text = (t: string) => ({ type: 'text', text: t });
@@ -39,6 +40,7 @@ function setup(turns: Turn[], cfg: Partial<Config> = {}) {
             async finalMessage() {
               return {
                 content,
+                container: turn.container ? { id: turn.container, expires_at: '2026-12-29T23:00:00Z' } : null,
                 stop_reason: turn.stop ?? 'end_turn',
                 usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 5, cache_creation_input_tokens: null },
               };
@@ -175,6 +177,19 @@ test('a paused server-tool turn is resumed', async () => {
   const events = await run(engine);
   expect(requests[1].messages.at(-1)).toEqual({ role: 'assistant', content: paused.content });
   expect(answer(events)).toBe('done');
+});
+
+test('a code-execution container is sent back for the rest of that ask only', async () => {
+  const paused: Turn = {
+    content: [{ type: 'server_tool_use', id: 's', name: 'web_search', input: {} }],
+    stop: 'pause_turn',
+    container: 'container_1',
+  };
+  // The second response names no container: the ID already held still applies.
+  const { engine, requests } = setup([paused, call('a'), say('done'), say('next')]);
+  await run(engine);
+  await run(engine);
+  expect(requests.map((r) => r.container)).toEqual([undefined, 'container_1', 'container_1', undefined]);
 });
 
 test('tool calls made before a fallback boundary are neither run nor echoed', async () => {

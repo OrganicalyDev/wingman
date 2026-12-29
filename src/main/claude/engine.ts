@@ -86,12 +86,15 @@ export class AnswerEngine {
       let toolRounds = 0;
       let pauses = 0;
       let stop: string | null = null;
+      // Web search filters results in a code-execution container; later requests of this ask must name it.
+      let container: string | undefined;
       for (;;) {
         const stream = client.beta.messages.stream({
           model: cfg.anthropicModel,
           max_tokens: MAX_TOKENS,
           system,
           tools,
+          ...(container && { container }),
           // Out of tool rounds: the model has to answer with what it has.
           ...(toolRounds >= MAX_TOOL_ROUNDS && { tool_choice: { type: 'none' as const } }),
           output_config: { effort: cfg.effort },
@@ -111,6 +114,7 @@ export class AnswerEngine {
         }
 
         const message = await stream.finalMessage();
+        container = message.container?.id ?? container;
         const { usage } = message;
         yield {
           type: 'usage',
