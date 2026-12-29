@@ -54,14 +54,17 @@ export class AskRunner {
   }
 }
 
-/** Call after every change to the meter. Warns once, when this run's cost reaches the budget. */
+/** The budget warning repeats at each further step of this much over the limit. */
+const WARN_STEP_USD = 20;
+
+/** Call after every change to the meter. Warns when this run's cost reaches the budget, then every step above it. */
 export function createCostReporter(meter: CostMeter, warnUsd: number, emit: Emit): () => void {
-  let warned = false;
+  let nextWarnUsd = warnUsd;
   return () => {
     const usd = meter.totalUsd();
     emit('cost', { usd });
-    if (warned || usd < warnUsd) return;
-    warned = true;
+    if (usd < nextWarnUsd) return;
+    nextWarnUsd = warnUsd + WARN_STEP_USD * (Math.floor((usd - warnUsd) / WARN_STEP_USD) + 1);
     emit('banner', { kind: 'warn', text: `Budget warning: this run has cost about $${usd.toFixed(2)} (limit $${warnUsd}).` });
   };
 }

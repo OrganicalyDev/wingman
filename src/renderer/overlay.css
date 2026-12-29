@@ -53,6 +53,17 @@ body {
   background: #f59e0b;
 }
 
+/* Hollow: recording, but nothing is being transcribed. */
+.dot.no-captions {
+  box-sizing: border-box;
+  border: 2px solid #ef4444;
+  background: transparent;
+}
+
+.dot.muted.no-captions {
+  border-color: #f59e0b;
+}
+
 .timer {
   font-variant-numeric: tabular-nums;
   opacity: 0.75;

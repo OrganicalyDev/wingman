@@ -73,7 +73,10 @@ function banner({ text, kind }: BannerEvent): void {
   close.addEventListener('click', dismiss);
   item.append(message, close);
   list.append(item);
-  while (list.childElementCount > MAX_BANNERS) list.firstElementChild!.remove();
+  // Info banners go first: a warning may be shown only once (the budget, captions off).
+  while (list.childElementCount > MAX_BANNERS) {
+    ([...list.children].find((c) => c.classList.contains('info')) ?? list.firstElementChild!).remove();
+  }
   if (kind === 'info') setTimeout(dismiss, INFO_MS);
   fitWindow();
 }
@@ -85,12 +88,16 @@ let clock: ReturnType<typeof setInterval> | undefined;
 
 let wasRecording = false;
 
-on('state', ({ recording, muted, elapsedSec }) => {
+on('state', ({ recording, muted, elapsedSec, captions }) => {
   clearInterval(clock);
   // A new meeting starts with an empty transcript; its line ids begin again at 0.
   if (recording && !wasRecording) clearTranscript();
   wasRecording = recording;
-  $('dot').className = `dot ${muted ? 'muted' : recording ? 'recording' : ''}`;
+  const silent = recording && !captions;
+  $('dot').className = `dot ${muted ? 'muted' : recording ? 'recording' : ''}${silent ? ' no-captions' : ''}`;
+  // Not `title`: its tooltip would show on a shared screen.
+  if (silent) $('dot').setAttribute('aria-label', 'captions off');
+  else $('dot').removeAttribute('aria-label');
   $('meeting').textContent = recording ? 'End' : 'Start';
   $('mute').hidden = !recording;
   $('mute').textContent = muted ? 'Unmute' : 'Mute';

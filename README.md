@@ -68,7 +68,7 @@ In the project root. Restart Wingman after editing it.
 | `sessionIndex.days` | `14` | How far back to read Claude Code sessions |
 | `sessionIndex.allowProjects` | `[]` | If not empty, only these projects are searched (exact folder or project name) |
 | `sessionIndex.blockProjects` | `[]` | Never searched. Matches any part of a project name or path |
-| `monthlyBudgetWarnUsd` | `80` | Warns once when **this run's** estimate reaches it. It does not add up across runs or a month |
+| `monthlyBudgetWarnUsd` | `80` | Warns when **this run's** estimate reaches it, and again at every further $20. It does not add up across runs or a month |
 
 ## Cost
 
@@ -104,6 +104,8 @@ These need a real person and have not been verified by the automated pass.
 - [ ] Ask a work question and get an answer from a recent Claude session.
 - [ ] Ask an SEO question that needs web search.
 - [ ] After a real meeting, `notes.md` is complete.
+- [ ] During a call longer than 25 minutes, no spurious "captions problem" warning appears (session renewal should be silent).
+- [ ] Unplugging the microphone mid-meeting shows a capture problem banner and the app keeps running.
 
 ## Development
 

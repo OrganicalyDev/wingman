@@ -124,3 +124,13 @@ it('maskKey never reveals more than the ends', () => {
   expect(maskKey('short')).toBe('…');
   expect(maskKey(undefined)).toBe('');
 });
+
+it('warns again at every further $20 above the limit, with the current figure', () => {
+  const { sent, emit } = recorder();
+  let usd = 0;
+  const report = createCostReporter({ totalUsd: () => usd } as CostMeter, 80, emit);
+  for (usd of [79, 80, 99.99, 100, 101, 119, 165, 179, 180]) report();
+  expect(sent.filter(([c]) => c === 'banner').map(([, b]) => (b as { text: string }).text)).toEqual(
+    ['80.00', '100.00', '165.00', '180.00'].map((n) => `Budget warning: this run has cost about $${n} (limit $80).`),
+  );
+});
