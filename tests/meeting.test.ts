@@ -38,7 +38,10 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), 'wingman-meeting-'));
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  vi.useRealTimers();
+  rmSync(root, { recursive: true, force: true });
+});
 
 function setup(overrides: Partial<MeetingDeps> = {}) {
   const sent: Array<[string, any]> = [];
@@ -87,6 +90,11 @@ function setup(overrides: Partial<MeetingDeps> = {}) {
     banners: () => sent.filter(([c]) => c === 'banner').map(([, b]) => b.text as string),
   };
 }
+
+const silence = [
+  { ch: 'them', bytes: 32000 },
+  { ch: 'you', bytes: 32000 },
+];
 
 const dirs = () => readdirSync(path.join(root, 'meetings')).sort();
 
@@ -150,13 +158,16 @@ describe('Meeting', () => {
     ]);
   });
 
-  it('mute hard-stops capture and drops audio without ending the meeting', () => {
-    const t = setup();
+  it('mute hard-stops capture and drops audio without ending the meeting', async () => {
+    vi.useFakeTimers();
+    const t = setup({ flushMs: 300 });
     t.meeting.start();
     t.meeting.toggleMute();
     expect(t.meeting.state).toBe('recording');
     expect(t.capture).toEqual(['start', 'stop']);
     expect(t.state()).toMatchObject({ recording: true, muted: true });
+    await vi.advanceTimersByTimeAsync(300);
+    t.stts[0].fed.length = 0;
     t.chunk();
     expect(t.stts[0].fed).toEqual([]);
     expect(t.notes).toEqual([]);
@@ -166,14 +177,40 @@ describe('Meeting', () => {
     expect(t.stts[0].fed).toHaveLength(1);
   });
 
-  it('ending while muted sends nothing more to STT', async () => {
-    const t = setup();
+  it('mute lets the flushed tail through, then sends silence to close the sentence', async () => {
+    vi.useFakeTimers();
+    const t = setup({ flushMs: 300 });
+    t.meeting.start();
+    t.meeting.toggleMute();
+    t.chunk('you', 100); // captured before the mute
+    await vi.advanceTimersByTimeAsync(300);
+    expect(t.stts[0].fed).toEqual([{ ch: 'you', bytes: 100 }, ...silence]);
+  });
+
+  it('unmuting at once still closes the sentence and keeps feeding', async () => {
+    vi.useFakeTimers();
+    const t = setup({ flushMs: 300 });
+    t.meeting.start();
+    t.meeting.toggleMute();
+    t.meeting.toggleMute();
+    await vi.advanceTimersByTimeAsync(300);
+    t.chunk();
+    expect(t.stts[0].fed).toEqual([...silence, { ch: 'you', bytes: 320 }]);
+  });
+
+  it('ending while muted waits for the last sentence before writing notes', async () => {
+    vi.useFakeTimers();
+    const t = setup({ flushMs: 300, settleMs: 1000 });
     t.meeting.start();
     t.meeting.toggleMute();
     const ended = t.meeting.end();
-    t.chunk();
+    await vi.advanceTimersByTimeAsync(800);
+    expect(t.stts[0].fed).toEqual(silence);
+    expect(t.stts[0].stops).toBe(0);
+    t.stts[0].emit('final', { ch: 'you', text: 'said just before muting', itemId: 'a' });
+    await vi.advanceTimersByTimeAsync(1000);
     await ended;
-    expect(t.stts[0].fed).toEqual([]);
+    expect(t.notes[0].transcript.map((u) => u.text)).toEqual(['said just before muting']);
     expect(t.state()).toMatchObject({ recording: false, muted: false });
   });
 
@@ -275,6 +312,76 @@ describe('Meeting', () => {
     expect(t.state()).toMatchObject({ recording: true, elapsedSec: 65 });
     expect(t.sent.filter(([c]) => c === 'caption')).toHaveLength(1);
     expect(t.capture).toEqual(['start', 'start']);
+  });
+});
+
+describe('captions connection', () => {
+  const link = (t: ReturnType<typeof setup>, text: string, ...chs: Speaker[]) =>
+    (chs.length ? chs : (['them', 'you'] as const)).forEach((ch) => t.stts[0].emit('status', { ch, text }));
+
+  function meeting() {
+    vi.useFakeTimers();
+    const t = setup({ connectTimeoutMs: 10_000 });
+    t.meeting.start();
+    return t;
+  }
+
+  it('says so once when no channel connects in time, and again when it recovers', () => {
+    const t = meeting();
+    link(t, 'disconnected');
+    vi.advanceTimersByTime(9_999);
+    expect(t.banners()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(t.banners()).toEqual([expect.stringMatching(/captions.*not connected.*OpenAI key/i)]);
+    expect(t.state()).toMatchObject({ recording: true, captions: false });
+    link(t, 'disconnected'); // retries keep failing
+    vi.advanceTimersByTime(60_000);
+    expect(t.banners()).toHaveLength(1);
+    link(t, 'connected');
+    expect(t.banners()[1]).toMatch(/captions connected/i);
+    expect(t.state()).toMatchObject({ captions: true });
+  });
+
+  it('warns when only one channel fails to connect', () => {
+    const t = meeting();
+    link(t, 'connected', 'them');
+    vi.advanceTimersByTime(10_000);
+    expect(t.banners()).toHaveLength(1);
+  });
+
+  it('is quiet when the channels connect, or reconnect soon after a drop', () => {
+    const t = meeting();
+    link(t, 'connected');
+    vi.advanceTimersByTime(60_000);
+    link(t, 'disconnected', 'you');
+    vi.advanceTimersByTime(5_000);
+    link(t, 'connected', 'you');
+    vi.advanceTimersByTime(60_000);
+    expect(t.banners()).toEqual([]);
+  });
+
+  it('warns about a drop that lasts', () => {
+    const t = meeting();
+    link(t, 'connected');
+    link(t, 'disconnected');
+    vi.advanceTimersByTime(10_000);
+    expect(t.banners()).toHaveLength(1);
+  });
+
+  it('reports errors on an open connection once per meeting', () => {
+    const t = meeting();
+    link(t, 'connected');
+    link(t, 'error');
+    link(t, 'error');
+    expect(t.banners()).toEqual([expect.stringMatching(/speech-to-text.*error/i)]);
+  });
+
+  it('says nothing about a meeting that has ended', async () => {
+    const t = meeting();
+    const ended = t.meeting.end();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await ended;
+    expect(t.banners().filter((b) => /captions/i.test(b))).toEqual([]);
   });
 });
 

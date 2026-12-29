@@ -119,14 +119,25 @@ test('emits cumulative deltas, finals and failed items with item ids', async () 
   send(you, { type: `${t}.delta`, item_id: 'i1', delta: 'lo' });
   send(you, { type: `${t}.completed`, item_id: 'i1', transcript: 'Hello.' });
   send(you, { type: `${t}.failed`, item_id: 'i2', error: { message: 'nope' } });
-  await vi.waitFor(() => expect(events).toHaveLength(5));
+  await vi.waitFor(() => expect(events).toHaveLength(6));
   expect(events).toEqual([
     { ev: 'delta', ch: 'you', itemId: 'i1', text: '' },
     { ev: 'delta', ch: 'you', itemId: 'i1', text: 'Hel' },
     { ev: 'delta', ch: 'you', itemId: 'i1', text: 'Hello' },
     { ev: 'final', ch: 'you', itemId: 'i1', text: 'Hello.' },
+    { ev: 'status', ch: 'you', text: 'error' },
     { ev: 'final', ch: 'you', itemId: 'i2', text: '' },
   ]);
+});
+
+test('reports an error on a configured connection as a status', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await stt.start();
+  await connected(2);
+  const you = await connFor('you');
+  events = [];
+  send(you, { type: 'error', error: { code: 'insufficient_quota', message: 'quota' } });
+  await vi.waitFor(() => expect(events).toEqual([{ ev: 'status', ch: 'you', text: 'error' }]));
 });
 
 test('reconnects after the server drops the socket', async () => {

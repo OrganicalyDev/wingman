@@ -8,7 +8,7 @@ export interface SttEvent {
   /**
    * delta: the whole interim text of the item so far ('' only announces the item,
    * fixing its place in the order). final: the whole transcript ('' when nothing
-   * was recognised). status: 'connected' or 'disconnected'.
+   * was recognised). status: 'connected', 'disconnected', or 'error' on an open connection.
    */
   text: string;
   /** Groups the delta and final events of one speech turn. */

@@ -91,7 +91,7 @@ User handed the how to the builder; picks below are the builder's calls.
   (~$60/mo of STT burned outside meetings) and ship room audio to OpenAI all
   day. Per-meeting capture keeps cost and privacy sane.
 - "Never left without an AI" still holds while idle: the typed-question box
-  (Ctrl+Alt+Space) works anytime — without transcript context, it's simply a
+  (Ctrl+Alt+K) works anytime — without transcript context, it's simply a
   general Claude ask with the session-search and web-search tools available.
 
 ### Overlay window
@@ -116,7 +116,7 @@ chords (builder's call; all configurable in `config.json`):
 - **Ctrl+Alt+S** — same but attach a screenshot of the primary display
   (the overlay auto-excludes itself from its own capture, a free side effect
   of the affinity flag).
-- **Ctrl+Alt+Space** — focus the typed-question box.
+- **Ctrl+Alt+K** — focus the typed-question box.
 - **Ctrl+Alt+H** — hide/show overlay instantly.
 - **Ctrl+Alt+M** — mute/unmute capture (hard stop of both audio streams).
 - **Ctrl+Alt+R** — start/end meeting.

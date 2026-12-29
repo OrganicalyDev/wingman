@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { mergeConfig, saveWebSearch } from '../src/main/config';
+import { loadConfig, mergeConfig, saveWebSearch } from '../src/main/config';
 
 test('defaults apply when config.json keys are missing', () => {
   const cfg = mergeConfig({});            // exported helper used by loadConfig
@@ -39,4 +39,9 @@ test('saving the web search toggle keeps the other settings', () => {
   saveWebSearch(false, file);
   expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ effort: 'high', webSearch: false });
   rmSync(dir, { recursive: true, force: true });
+});
+
+test('the type hotkey avoids Ctrl+Alt+Space, both by default and in config.json', () => {
+  expect(mergeConfig({}).hotkeys.type).toBe('Ctrl+Alt+K');
+  expect(loadConfig().hotkeys.type).toBe('Ctrl+Alt+K');
 });

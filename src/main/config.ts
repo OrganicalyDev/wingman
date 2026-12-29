@@ -18,7 +18,7 @@ const DEFAULTS: Config = {
   hotkeys: {
     ask: 'Ctrl+Alt+Enter',
     askWithScreen: 'Ctrl+Alt+S',
-    type: 'Ctrl+Alt+Space',
+    type: 'Ctrl+Alt+K',
     hide: 'Ctrl+Alt+H',
     mute: 'Ctrl+Alt+M',
     meeting: 'Ctrl+Alt+R',

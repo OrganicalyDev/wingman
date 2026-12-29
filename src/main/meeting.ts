@@ -14,6 +14,8 @@ const BYTES_PER_SECOND = 32_000;
 const FLUSH_MS = 300;
 /** Time for STT to finish the last sentence. */
 const SETTLE_MS = 2500;
+/** How long a channel may be without its STT connection before the user is told. */
+const CONNECT_TIMEOUT_MS = 10_000;
 
 type AudioListener = (ch: Speaker, pcm: ArrayBuffer) => void;
 
@@ -35,6 +37,7 @@ export interface MeetingDeps {
   now?: () => number;
   flushMs?: number;
   settleMs?: number;
+  connectTimeoutMs?: number;
 }
 
 /** What one meeting owns, which outlives it while the last words are transcribed. */
@@ -42,8 +45,17 @@ interface Run {
   dir: string;
   store: TranscriptStore;
   stt: SttProvider | null;
-  /** Whether captured audio may reach STT: false while muted and once finished. */
+  /** Whether captured audio may reach STT: false once muted or finished. */
   feeding: boolean;
+  muted: boolean;
+  /** Settles when the sentence open at the last mute has been closed. */
+  muting?: Promise<void>;
+  /** Channels whose STT connection is up. */
+  connected: Set<Speaker>;
+  /** Set while a channel is down and the user has not yet been told. */
+  connectTimer?: ReturnType<typeof setTimeout>;
+  warnedDown: boolean;
+  warnedError: boolean;
   startedAt: number;
   unsubscribe: () => void;
 }
@@ -87,7 +99,18 @@ export class Meeting {
     }
 
     const store = new TranscriptStore(path.join(dir, 'transcript.jsonl'), this.now);
-    const run: Run = { dir, store, stt: this.deps.createStt(), feeding: true, startedAt: this.now(), unsubscribe: () => {} };
+    const run: Run = {
+      dir,
+      store,
+      stt: this.deps.createStt(),
+      feeding: true,
+      muted: false,
+      connected: new Set(),
+      warnedDown: false,
+      warnedError: false,
+      startedAt: this.now(),
+      unsubscribe: () => {},
+    };
     this.run = run;
     this.dir = dir;
     this.transcript = store;
@@ -109,6 +132,7 @@ export class Meeting {
           this.deps.onSttAudio?.(pcm.byteLength / BYTES_PER_SECOND);
         }),
       );
+      this.watchConnection(run, run.stt);
       run.stt.start().catch((error: unknown) => {
         console.error('stt did not start:', (error as Error).name);
         this.banner('error', 'captions off: speech-to-text did not start.');
@@ -126,6 +150,7 @@ export class Meeting {
     const wasMuted = this.muted;
     this.state = 'idle';
     this.muted = false;
+    clearTimeout(run.connectTimer);
     this.deps.capture.stop();
     this.publish();
     const job: Promise<void> = this.finish(run, wasMuted).finally(() => this.finishing.delete(job));
@@ -141,10 +166,16 @@ export class Meeting {
   /** A hard stop of both audio streams, or a restart of them. */
   toggleMute(): void {
     if (this.state !== 'recording' || !this.run) return;
+    const run = this.run;
     this.muted = !this.muted;
-    this.run.feeding = !this.muted;
-    if (this.muted) this.deps.capture.stop();
-    else this.deps.capture.start();
+    run.muted = this.muted;
+    if (this.muted) {
+      this.deps.capture.stop();
+      run.muting = this.closeSentence(run);
+    } else {
+      run.feeding = true;
+      this.deps.capture.start();
+    }
     this.publish();
   }
 
@@ -161,7 +192,8 @@ export class Meeting {
       recording,
       muted: this.muted,
       elapsedSec: recording && this.run ? Math.floor((this.now() - this.run.startedAt) / 1000) : 0,
-      captions: recording && !!this.run?.stt,
+      // False again once the user has been told that nothing is connected.
+      captions: recording && !!this.run?.stt && !(this.run.warnedDown && this.run.connected.size === 0),
     });
   }
 
@@ -175,12 +207,9 @@ export class Meeting {
   }
 
   private async finish(run: Run, wasMuted: boolean): Promise<void> {
-    if (run.stt && !wasMuted) {
-      await sleep(this.deps.flushMs ?? FLUSH_MS);
-      if (run.feeding) {
-        // A second of silence, so the server's voice detection closes the last sentence.
-        for (const ch of ['them', 'you'] as const) run.stt.feed(ch, new ArrayBuffer(BYTES_PER_SECOND));
-      }
+    if (run.stt) {
+      // A mute has already closed the last sentence, or is about to.
+      await (wasMuted ? run.muting : this.closeSentence(run));
       await sleep(this.deps.settleMs ?? SETTLE_MS);
     }
     run.feeding = false;
@@ -194,6 +223,50 @@ export class Meeting {
       console.error('notes failed:', (error as Error).name);
       this.banner('error', 'Notes could not be written. The transcript is saved in the meeting folder.');
     }
+  }
+
+  /**
+   * Once capture has stopped: lets the renderer's last buffer in, then sends a second
+   * of silence so the server's voice detection commits the open sentence. The silence
+   * is synthetic, so it is safe to send while muted.
+   */
+  private async closeSentence(run: Run): Promise<void> {
+    await sleep(this.deps.flushMs ?? FLUSH_MS);
+    if (run.muted) run.feeding = false;
+    for (const ch of ['them', 'you'] as const) run.stt?.feed(ch, new ArrayBuffer(BYTES_PER_SECOND));
+  }
+
+  /** STT retries for ever and only logs why, so the user is told here that captions are missing. */
+  private watchConnection(run: Run, stt: SttProvider): void {
+    const current = () => this.run === run && this.state === 'recording';
+    const expect = () => {
+      run.connectTimer ??= setTimeout(() => {
+        if (!current()) return;
+        run.warnedDown = true;
+        this.banner('error', 'captions off: speech-to-text is not connected. Check your OpenAI key, its credit and your network.');
+        this.publish();
+      }, this.deps.connectTimeoutMs ?? CONNECT_TIMEOUT_MS);
+    };
+    stt.on('status', ({ ch, text }) => {
+      if (!current()) return;
+      if (text === 'connected') {
+        run.connected.add(ch);
+        if (run.connected.size < 2) return;
+        clearTimeout(run.connectTimer);
+        run.connectTimer = undefined;
+        if (!run.warnedDown) return;
+        run.warnedDown = false;
+        this.banner('info', 'Captions connected.');
+        this.publish();
+      } else if (text === 'disconnected') {
+        run.connected.delete(ch);
+        expect();
+      } else if (text === 'error' && !run.warnedError) {
+        run.warnedError = true;
+        this.banner('warn', 'Captions problem: speech-to-text reported an error. Check your OpenAI key and its credit.');
+      }
+    });
+    expect();
   }
 
   /** `yyyy-MM-dd-HHmm` in local time, numbered when that minute already has one. */

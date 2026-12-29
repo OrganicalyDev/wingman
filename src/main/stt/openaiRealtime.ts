@@ -227,12 +227,15 @@ export class OpenAIRealtimeStt implements SttProvider {
       case 'conversation.item.input_audio_transcription.failed':
         link.partials.delete(itemId);
         this.logError(ch, `transcription failed: ${msg.error?.message}`);
+        this.emit('status', { ch, text: 'error' });
         this.emit('final', { ch, itemId, text: '' });
         break;
       case 'error':
         this.logError(ch, `${msg.error?.code ?? msg.error?.type ?? 'error'}: ${msg.error?.message}`);
         // A rejected configuration would otherwise leave an open socket that never transcribes.
         if (!link.ready) link.ws?.close();
+        // On a configured socket nothing else would show that something is wrong (quota, say).
+        else this.emit('status', { ch, text: 'error' });
         break;
     }
   }
